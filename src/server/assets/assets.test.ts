@@ -1,6 +1,6 @@
 // Assets against the real cache (cache/ beside the project). The first run downloads real game files from
 // wago.tools; without the listfile, or without wago.tools and its files not cached yet, those tests are skipped.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,10 @@ import { FONT_MAGICS } from "./fonts.ts";
 import { Assets, DEFAULT_BUILD } from "./index.ts";
 import { encodePng, getPngSize } from "./png.ts";
 import { ADDONS_ROOT, getAlphaValues, parsePng } from "./testSupport.ts";
+
+// A test here may be the first to need a file and download it (on CI the cache is always empty): the atlas tables
+// from wago.tools took over Bun's default 5 s there. A minute, as a download may take; a test that hangs still fails
+setDefaultTimeout(60_000);
 
 const TAXI_ASSETS_FDID = 1455734; // interface/taxiframe/taxiassets, uncompressed BGRA
 const MISSING_FDID = 999999999;
