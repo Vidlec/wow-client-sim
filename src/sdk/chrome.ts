@@ -38,8 +38,10 @@ export type PictureRequest = {
   width: number;
   height: number;
   scale: number;
-  /** Where the PNG goes */
+  /** Where the picture goes: a PNG, or a WebP where the name ends .webp */
   target: string;
+  /** On a clear ground (the page's own unpainted parts left see-through), not Chrome's white */
+  isClear?: boolean;
   timeoutMs: number;
 };
 
@@ -146,6 +148,9 @@ const takePictureWith = async (request: PictureRequest, isSoftwareGpu: boolean):
       deviceScaleFactor: request.scale,
       mobile: false,
     });
+    if (request.isClear) {
+      await send("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } });
+    }
     await send("Page.navigate", { url: request.url });
     let title = "";
     while (Date.now() < deadline) {
@@ -156,7 +161,9 @@ const takePictureWith = async (request: PictureRequest, isSoftwareGpu: boolean):
     }
     if (title !== "ready")
       return { title: title === "missing" || title === "no gpu" ? title : "timeout", isSaved: false };
-    const shot = await send("Page.captureScreenshot", { format: "png" });
+    // (a WebP as the product pages want them: lossy, small, and see-through where the ground is clear)
+    const isWebp = request.target.toLowerCase().endsWith(".webp");
+    const shot = await send("Page.captureScreenshot", isWebp ? { format: "webp", quality: 90 } : { format: "png" });
     const data = shot.result?.data;
     if (typeof data !== "string") return { title, isSaved: false };
     await Bun.write(request.target, Buffer.from(data, "base64"));

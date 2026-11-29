@@ -700,16 +700,102 @@ function steps.drag(target, destination, button)
     act("drag " .. tostring(target), true)
 end
 
+---The frame a scene item is drawn for: its id's object (a region's or a frame's; a frame's own extras add a word to
+---its id, "12swipe"), and a region's frame
+local function getItemFrame(item)
+    local id = type(item.i) == "number" and item.i or tonumber(tostring(item.i):match("^%d+"))
+    local object = id and W.byId[id]
+    local state = object and S[object]
+    if state and not state.isFrame then
+        return state.parent
+    end
+    return object
+end
+
+---Whether a frame is one of the kept ones or held (at any depth) by one; asked once a frame (memo)
+local function isHeldBy(frame, kept, memo)
+    local answer = memo[frame]
+    if answer == nil then
+        local state = S[frame]
+        answer = kept[frame] or (state and state.parent and isHeldBy(state.parent, kept, memo)) or false
+        memo[frame] = answer
+    end
+    return answer
+end
+
+-- Clear ground round the windows of a saveScene({ only = ... }), in screen pixels (their shadows and a little air)
+local SCENE_MARGIN = 16
+
+---The box round the shown frames these hold (and themselves), each cut to what clips it, with a margin: x, y, width,
+---height from the top left (nil with none shown). By the frames, not by what they draw: a window's border art has
+---see-through padding past its edge, while its border's and title bar's frames are the edges seen.
+local function measureHeld(kept, memo, margin)
+    local left, bottom, right, top = math.huge, math.huge, -math.huge, -math.huge
+    for _, frame in ipairs(W.frames) do
+        local rect = isHeldBy(frame, kept, memo) and W.isVisible(frame) and W.computeRect(frame)
+        if rect then
+            local clip = scene.getClip(frame)
+            local frameLeft, frameBottom, frameRight, frameTop = rect[1], rect[2], rect[3], rect[4]
+            if clip then
+                frameLeft, frameBottom = math.max(frameLeft, clip[1]), math.max(frameBottom, clip[2])
+                frameRight, frameTop = math.min(frameRight, clip[3]), math.min(frameTop, clip[4])
+            end
+            if frameRight > frameLeft and frameTop > frameBottom then
+                left, bottom = math.min(left, frameLeft), math.min(bottom, frameBottom)
+                right, top = math.max(right, frameRight), math.max(top, frameTop)
+            end
+        end
+    end
+    if right <= left then
+        return nil
+    end
+    local x, y = math.max(0, left - margin), math.max(0, sim.screenHeight - top - margin)
+    local x2, y2 =
+        math.min(sim.screenWidth, right + margin), math.min(sim.screenHeight, sim.screenHeight - bottom + margin)
+    return { x, y, x2 - x, y2 - y }
+end
+
+---The scene of only these frames (frames or their global names) and what they hold, and the box round them
+local function exportOnly(frames, margin)
+    local kept = {}
+    for _, target in ipairs(frames) do
+        local frame = type(target) == "string" and sim.G[target] or target
+        if type(frame) == "table" and S[frame] and W.isVisible(frame) then
+            kept[frame] = true
+        end
+    end
+    local items, memo = {}, {}
+    for _, item in ipairs(scene.export()) do
+        local frame = getItemFrame(item)
+        if frame and isHeldBy(frame, kept, memo) then
+            items[#items + 1] = item
+        end
+    end
+    return items, measureHeld(kept, memo, margin)
+end
+
 ---Saves a picture of this moment (the drawn scene) to look at: <the page>/?compare=.last-run/<scenario>/<name>
----(kept in the project's scenarios folder, which the server serving the project shows)
-function steps.saveScene(name)
+---(kept in the project's scenarios folder, which the server serving the project shows). options: { only = { frames
+---or their names }, margin = clear pixels round them (16) }: those windows alone, and what they hold, on a clear
+---ground; a picture of it (addonsim shot --scene) is cut to them.
+function steps.saveScene(name, options)
+    -- (only a table: saveScene(name:gsub(...)) passes gsub's count along)
+    local only = type(options) == "table" and options.only
+    local saved = { width = sim.screenWidth, height = sim.screenHeight }
+    if only then
+        saved.items, saved.crop = exportOnly(only, options.margin or SCENE_MARGIN)
+        saved.isClear = true
+        if #saved.items == 0 then
+            steps.expect(false, "saveScene " .. name .. ": none of the frames it keeps is shown")
+        end
+    else
+        saved.items = scene.export()
+    end
     local folder = scenariosDir .. "/.last-run/" .. scenarioName
     sim.makeDirectory(folder)
     local out = io.open(folder .. "/" .. name .. ".scene.json", "w")
     if out then
-        out:write(
-            require("json").encode({ width = sim.screenWidth, height = sim.screenHeight, items = scene.export() })
-        )
+        out:write(require("json").encode(saved))
         out:close()
     end
     print("picture: " .. PAGE .. "/?compare=.last-run/" .. scenarioName .. "/" .. name)

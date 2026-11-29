@@ -2102,11 +2102,17 @@ function game.install()
             return {}
         end,
         -- Where one map lies on another (minX, maxX, minY, maxY), from both maps' places in the world: their
-        -- corners through the world's coordinates; the whole map when either is not placed in the world
+        -- corners through the world's coordinates. A map on itself is the whole of it; one that has no place on the
+        -- other is 0, 0, 0, 0, as the client answers (WoW: Forever's Zephras Isle on the world map, in a world of
+        -- its own: drawn over the whole world map, an addon that stitches maps (OpenMap) laid the isle's art across
+        -- it)
         GetMapRectOnMap = function(uiMapId, topMapId)
+            if uiMapId == topMapId then
+                return 0, 1, 0, 1
+            end
             local rect = game.getMapRectOnMap(uiMapId, topMapId)
             if not rect then
-                return 0, 1, 0, 1
+                return 0, 0, 0, 0
             end
             return rect[1], rect[2], rect[3], rect[4]
         end,

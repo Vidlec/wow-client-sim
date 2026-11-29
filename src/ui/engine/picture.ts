@@ -68,8 +68,10 @@ const drawWhenSettled = async (renderer: Renderer, draw: () => void): Promise<vo
 
 const showShot = async (root: HTMLElement, path: string, parameters: URLSearchParams): Promise<void> => {
   const scene = await readScene(path);
-  document.body.style.cssText = "margin:0;background:#000;overflow:hidden";
-  root.style.cssText = "background:#000";
+  // (&clear=1: a scene of a few windows, on nothing, for a picture with a see-through ground)
+  const ground = parameters.get("clear") === "1" ? "transparent" : "#000";
+  document.body.style.cssText = `margin:0;background:${ground};overflow:hidden`;
+  root.style.cssText = `background:${ground}`;
   if (!scene) {
     document.title = "missing";
     return;
@@ -80,7 +82,7 @@ const showShot = async (root: HTMLElement, path: string, parameters: URLSearchPa
     .split(",")
     .map(Number);
   const frame = document.createElement("div");
-  frame.style.cssText = `position:relative;width:${cropWidth}px;height:${cropHeight}px;overflow:hidden;background:#000`;
+  frame.style.cssText = `position:relative;width:${cropWidth}px;height:${cropHeight}px;overflow:hidden;background:${ground}`;
   const place = `position:absolute;left:${-cropX}px;top:${-cropY}px`;
   const backdrop = parameters.get("backdrop");
   if (backdrop) {

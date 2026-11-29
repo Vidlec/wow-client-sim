@@ -76,6 +76,7 @@ expectText("Plainstrider Menace")        -- text anywhere on screen
 click("Plainstrider Menace")
 snapshot("tracker", "MyAddonFrame")      -- compared with sim/scenarios/golden/<scenario>/tracker.txt
 saveScene("after-click")                 -- a picture to look at: addonsim shot --scene <scenario>/after-click
+saveScene("window", { only = { "MyAddonFrame" } }) -- that window alone, its picture cut to it on a clear ground
 ```
 
 ## Recipes

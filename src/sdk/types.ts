@@ -84,7 +84,14 @@ export type GameState = {
 };
 
 /** A drawn scene, as the page draws it (lua/scene.lua's export) */
-export type Scene = { width: number; height: number; items: Record<string, unknown>[] };
+export type Scene = {
+  width: number;
+  height: number;
+  items: Record<string, unknown>[];
+  /** Saved with saveScene's only: the box round its windows (x, y, width, height from the top left), and a clear ground */
+  crop?: [number, number, number, number];
+  isClear?: boolean;
+};
 
 export type ShotOptions = {
   /** A frame (its name, Name.key or #id): the picture is cut to it */
