@@ -21,6 +21,12 @@ const CHROME_TIMEOUT_MS = 60_000;
 const DEFAULT_WEBP_QUALITY = 0.9;
 
 const notFound = (): Response => new Response("not found", { status: 404 });
+/** A box (x, y, width, height) grown out to whole pixels */
+const wholePixels = ([x, y, width, height]: readonly number[]): [number, number, number, number] => {
+  const left = Math.floor(x ?? 0);
+  const top = Math.floor(y ?? 0);
+  return [left, top, Math.ceil((x ?? 0) + (width ?? 0)) - left, Math.ceil((y ?? 0) + (height ?? 0)) - top];
+};
 /** Bytes as a body (never in a SharedArrayBuffer here: the body types want a plain ArrayBuffer behind them) */
 const bytes = (data: Uint8Array, contentType: string): Response =>
   new Response(data as Uint8Array<ArrayBuffer>, { headers: { "Content-Type": contentType } });
@@ -106,8 +112,11 @@ export class Shooter {
     return JSON.parse(readFileSync(path, "utf8")) as Scene;
   }
 
-  /** The scene drawn into a PNG or WebP (options.format, else out's extension), the whole screen or the part crop says
-   * (x, y, width, height from the top left) */
+  /**
+   * The scene drawn into a picture (a PNG or WebP: options.format, else out's extension): the part crop says (x, y, width,
+   * height from the top left), else the part the scene was saved with (saveScene's only, on a clear ground), else the
+   * whole screen
+   */
   async draw(
     scene: Scene,
     options: ShotOptions & { crop?: [number, number, number, number] | null },
@@ -119,10 +128,14 @@ export class Shooter {
     this.#nextId += 1;
     const id = `sdk/${this.#nextId}`;
     this.#scenes.set(id, scene);
-    const [x, y, width, height] = options.crop ?? [0, 0, scene.width, scene.height];
+    // (a saved box widened to whole pixels, so its edges' half pixels are in the picture)
+    const saved = scene.crop && wholePixels(scene.crop);
+    const [x, y, width, height] = options.crop ?? saved ?? [0, 0, scene.width, scene.height];
     const query = new URLSearchParams({ shot: id, crop: `${x},${y},${width},${height}` });
     if (options.backdrop) query.set("backdrop", options.backdrop);
-    if (options.transparent || scene.transparent) query.set("transparent", "1");
+    // (a backdrop asked for wins over a scene's clear ground)
+    const isClear = options.transparent === true || (scene.isClear === true && !options.backdrop);
+    if (isClear) query.set("transparent", "1");
     const scale = options.scale ?? 1;
     const out = options.out ? (isAbsolute(options.out) ? options.out : resolve(options.out)) : null;
     const format = options.format ?? (out && extname(out).toLowerCase() === ".webp" ? "webp" : "png");
@@ -148,6 +161,7 @@ export class Shooter {
         target,
         format,
         quality: options.quality ?? DEFAULT_WEBP_QUALITY,
+        isClear,
         timeoutMs: CHROME_TIMEOUT_MS,
       });
     } finally {

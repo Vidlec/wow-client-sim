@@ -43,6 +43,8 @@ export type PictureRequest = {
   /** PNG (the default), or WebP at a quality from 0 to 1 */
   format?: "png" | "webp";
   quality?: number;
+  /** On a clear ground (the page's own unpainted parts left see-through), not Chrome's white */
+  isClear?: boolean;
   timeoutMs: number;
 };
 
@@ -149,6 +151,9 @@ const takePictureWith = async (request: PictureRequest, isSoftwareGpu: boolean):
       deviceScaleFactor: request.scale,
       mobile: false,
     });
+    if (request.isClear) {
+      await send("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } });
+    }
     await send("Page.navigate", { url: request.url });
     let title = "";
     while (Date.now() < deadline) {

@@ -73,6 +73,7 @@ local function getClip(frame)
     end
     return clip
 end
+scene.getClip = getClip
 
 -- The same two, worked out once per frame in an export: a frame's answer is its parent's, carried down (an export
 -- asked them for every frame, each walking up to the screen)
