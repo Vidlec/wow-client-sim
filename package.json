@@ -1,6 +1,7 @@
 {
   "name": "addonsim",
   "private": true,
+  "license": "MIT",
   "version": "0.2.0",
   "description": "Run WoW Forever addons in the browser, for developing them",
   "packageManager": "bun@1.4.5",

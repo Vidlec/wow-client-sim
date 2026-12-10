@@ -358,5 +358,5 @@ the frames is the whole export, and the rectangles kept are the ones worked out 
 ## Credits and licences
 
 See [CREDITS.md](CREDITS.md). The only code of others AddonSim carries is LibDeflate (zlib License); its base64, hex,
-CBOR and gzip are its own (`lua/encoding.lua`). It has no licence of its own yet (no LICENSE file). The game's art,
+CBOR and gzip are its own (`lua/encoding.lua`). AddonSim itself is under the MIT License ([LICENSE](LICENSE)). The game's art,
 tables and interface source are fetched or read locally and never shipped with it.
