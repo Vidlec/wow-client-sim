@@ -3204,7 +3204,7 @@ function combat.install()
         if G.issecure() then
             return false
         end
-        fire("ADDON_ACTION_FORBIDDEN", sim.getCallingAddon() or "", name .. "()")
+        fire("ADDON_ACTION_FORBIDDEN", require("diagnostics").noteBlocked("forbidden", name .. "()"), name .. "()")
         return true
     end
     local function findByName(name)

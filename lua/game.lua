@@ -1957,6 +1957,32 @@ function game.install()
         return nil
     end
 
+    -- The maps' explored areas: the whole world explored (lua/ui.lua's loadMapOverlays), each overlay a fresh copy
+    -- (the game's map code keeps and changes what it is given)
+    G.C_MapExplorationInfo = {
+        GetExploredMapTextures = function(uiMapId)
+            local art = require("ui").mapArt and require("ui").mapArt[uiMapId]
+            local textures = {}
+            for _, overlay in ipairs(art and art.overlays or {}) do
+                local copy = {}
+                for key, value in pairs(overlay) do
+                    copy[key] = type(value) == "table" and { unpack(value) } or value
+                end
+                copy.hitRect = {
+                    top = overlay.hitRect.top,
+                    bottom = overlay.hitRect.bottom,
+                    left = overlay.hitRect.left,
+                    right = overlay.hitRect.right,
+                }
+                textures[#textures + 1] = copy
+            end
+            return textures
+        end,
+        GetExploredAreaIDsAtPosition = function()
+            return nil
+        end,
+    }
+
     -- The map
     G.C_Map = {
         GetBestMapForUnit = function(unit)

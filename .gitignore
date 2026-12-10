@@ -13,6 +13,7 @@ native/target/
 
 # What the scenario runner leaves behind: the last run's scenes, its times, coverage, the client API report
 scenarios/.last-run/
+sim/scenarios/.last-run/
 scenarios/.coverage/
 scenarios/.timings.json
 api-report.txt

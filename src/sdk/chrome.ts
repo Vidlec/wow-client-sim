@@ -38,8 +38,11 @@ export type PictureRequest = {
   width: number;
   height: number;
   scale: number;
-  /** Where the PNG goes */
+  /** Where the picture goes */
   target: string;
+  /** PNG (the default), or WebP at a quality from 0 to 1 */
+  format?: "png" | "webp";
+  quality?: number;
   timeoutMs: number;
 };
 
@@ -50,7 +53,7 @@ type Message = { id?: number; result?: Record<string, unknown>; error?: { messag
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** The page drawn by Chrome and saved as a PNG at target: with the machine's GPU, else Chrome's software one */
+/** The page drawn by Chrome and saved as a PNG or WebP at target: with the machine's GPU, else Chrome's software one */
 export const takePicture = async (request: PictureRequest): Promise<PictureOutcome> => {
   const outcome = await takePictureWith(request, false);
   return outcome.title === "no gpu" ? takePictureWith(request, true) : outcome;
@@ -156,8 +159,28 @@ const takePictureWith = async (request: PictureRequest, isSoftwareGpu: boolean):
     }
     if (title !== "ready")
       return { title: title === "missing" || title === "no gpu" ? title : "timeout", isSaved: false };
-    const shot = await send("Page.captureScreenshot", { format: "png" });
-    const data = shot.result?.data;
+    // The picture as the page puts it together from its canvas (src/ui/engine/picture.ts): headless Chrome on macOS
+    // never shows a WebGPU canvas, so a screenshot there has none of the art; a page without it, a screenshot
+    const format = request.format ?? "png";
+    const quality = request.quality ?? 1;
+    const encoding = JSON.stringify({ format, quality });
+    const composed = await send("Runtime.evaluate", {
+      expression: `window.addonsimPicture ? window.addonsimPicture(${encoding}) : null`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    const dataUrl = (composed.result?.result as { value?: unknown } | undefined)?.value;
+    const prefix = `data:image/${format};base64,`;
+    let data: unknown;
+    if (typeof dataUrl === "string" && dataUrl.startsWith(prefix)) {
+      data = dataUrl.slice(prefix.length);
+    } else {
+      const shot = await send("Page.captureScreenshot", {
+        format,
+        ...(format === "webp" ? { quality: Math.round(quality * 100) } : {}),
+      });
+      data = shot.result?.data;
+    }
     if (typeof data !== "string") return { title, isSaved: false };
     await Bun.write(request.target, Buffer.from(data, "base64"));
     return { title, isSaved: true };

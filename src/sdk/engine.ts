@@ -245,7 +245,8 @@ export class Engine {
       notice = answer.notice;
       scene = answer as unknown as Scene;
     }
-    let crop: [number, number, number, number] | null = null;
+    // (a scene saved with saveScene's only is cut to its windows unless a frame says otherwise)
+    let crop: [number, number, number, number] | null = scene.crop ?? null;
     if (options.frame) {
       const info = await this.frame(options.frame);
       const rect = info.rect as number[] | undefined;

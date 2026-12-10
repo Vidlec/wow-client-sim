@@ -133,6 +133,8 @@ sim.config = config
 -- The whole interface (blizzardAddons "all"): the game's own frames, so none of the simulator's stand-ins for them
 sim.isWholeInterface = config.blizzardAddons == "all"
 ui.install()
+-- (every frame type made: their protected methods refuse an addon's code in combat, as the client's do)
+require("diagnostics").installProtection()
 fonts.setMetrics(readJson(config.metricsFile) or {})
 game.loadData(readTable)
 game.mapHighlights = readKeptJson(config.mapHighlightsFile) or {}
@@ -1647,7 +1649,15 @@ local function getStubsText()
             callers[#callers + 1] = addon
         end
         table.sort(callers)
-        stubs[#stubs + 1] = { name = name, count = count, addons = callers }
+        -- Where each addon's code reached it first ("Core.lua:12")
+        local sites = {}
+        for addon, site in pairs(sim.stubSites[name] or {}) do
+            sites[#sites + 1] = { addon = addon, where = site.where, count = site.count }
+        end
+        table.sort(sites, function(first, second)
+            return first.addon < second.addon
+        end)
+        stubs[#stubs + 1] = { name = name, count = count, addons = callers, sites = sites }
     end
     -- What addons reach first, then by how often
     table.sort(stubs, function(first, second)
@@ -1719,8 +1729,17 @@ function handlers.state()
     for _ in pairs(game.completed) do
         completedCount = completedCount + 1
     end
+    -- The protected actions refused lately (the taint log), newest first
+    local blocked = {}
+    for _, entry in ipairs(require("diagnostics").getBlockedLog()) do
+        if #blocked >= 50 then
+            break
+        end
+        blocked[#blocked + 1] = entry
+    end
     local state = {
         errors = sim.errors,
+        blocked = blocked,
         chat = sim.chat,
         profile = game.profile,
         questLog = log,
@@ -1764,6 +1783,36 @@ function handlers.state()
     }
     local text = json.encode(state)
     return { raw = text:sub(1, -2) .. ',"stubs":' .. getStubsText() .. "}" }
+end
+
+-- An addon's findings (lua/diagnostics.lua): its globals, the game's it replaced, stand-ins, actions refused, profile;
+-- with no addon named, a line for each of the player's addons
+function handlers.diagnostics(request)
+    local diagnostics = require("diagnostics")
+    if request.addon then
+        return diagnostics.report(request.addon)
+    end
+    return { addons = diagnostics.summary() }
+end
+function handlers.resetProfile()
+    sim.resetProfile()
+    return { ok = true }
+end
+function handlers.findFrames(request)
+    return { frames = require("diagnostics").findFrames(request.text, request.limit) }
+end
+-- An addon's saved variables as they are in the game now (a snapshot of them: the file is written at the reload)
+function handlers.savedText(request)
+    local addon = addons.byName[tostring(request.addon or ""):lower()]
+    if not addon or not addons.loaded[addon.name] then
+        return { text = nil, problem = "the addon is not loaded" }
+    end
+    return { text = addons.serializeSaved(addon) }
+end
+-- Whether text is Lua that loads (a saved variables file edited in the page, before it replaces the file)
+function handlers.checkLua(request)
+    local chunk, problem = loadstring(tostring(request.text or ""), "=saved variables")
+    return { ok = chunk ~= nil, problem = problem }
 end
 
 function handlers.inspect(request)
@@ -1834,6 +1883,8 @@ function handlers.frameInfo(request)
         name = label(frame),
         type = s.type,
         creator = s.creator,
+        -- Why it is not on the screen, if it is not (lua/diagnostics.lua)
+        explanation = require("diagnostics").explainFrame(frame),
         path = path,
         points = points,
         scripts = scripts,

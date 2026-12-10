@@ -1630,6 +1630,9 @@ local function contains(rect, x, y, insets)
         and y <= rect[4] - insets[3]
 end
 
+-- (lua/diagnostics.lua's explanation of a frame not shown: what clips it, whether it draws)
+scene.getClip = getClip
+
 local function isInsideClip(frame, x, y)
     local clip = getClip(frame)
     return not clip or (x >= clip[1] and x <= clip[3] and y >= clip[2] and y <= clip[4])
@@ -2229,6 +2232,8 @@ local function drawsSomething(frame)
     end
     return false
 end
+
+scene.drawsSomething = drawsSomething
 
 ---@param isDrawnOnly boolean? Leave out the frames that neither draw anything nor take the mouse (the full-screen
 ---containers and model scenes over everything)

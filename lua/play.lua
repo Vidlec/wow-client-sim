@@ -230,7 +230,7 @@ end
 function steps.reload()
     sim.requestReload = nil
     runtime.handlers.save()
-    local earlier = { errors = sim.errors, stubs = sim.stubs, stubCallers = sim.stubCallers }
+    local earlier = { errors = sim.errors, stubs = sim.stubs, stubCallers = sim.stubCallers, stubSites = sim.stubSites }
     -- (every module of the simulator's own, by its file: the next boot makes each afresh)
     for name in pairs(package.loaded) do
         if type(name) == "string" and not name:find("[^%w_]") then
@@ -274,6 +274,14 @@ function steps.reload()
         sim.stubCallers[name] = sim.stubCallers[name] or {}
         for addon in pairs(callers) do
             sim.stubCallers[name][addon] = true
+        end
+    end
+    for name, sites in pairs(earlier.stubSites or {}) do
+        sim.stubSites[name] = sim.stubSites[name] or {}
+        for addon, site in pairs(sites) do
+            local now = sim.stubSites[name][addon]
+            sim.stubSites[name][addon] = now and { count = now.count + site.count, where = site.where or now.where }
+                or site
         end
     end
     io.write(string.format("Reloaded in %.2fs\n", runtime.bootSeconds))
@@ -700,16 +708,102 @@ function steps.drag(target, destination, button)
     act("drag " .. tostring(target), true)
 end
 
+-- The margin round the frames of a scene saved with only: their glows and shadows stand a little outside them
+local ONLY_MARGIN = 8
+
+---The scene cut to some frames and everything under them (their regions, their children's): the items drawn for
+---them, and the box they stand in (x, y, width, height from the top left, a margin round them, on the screen).
+---@param items table[] the whole scene's items (scene.export())
+---@param frames (table|string)[] frames, or global frames' names
+---@return table[] items, number[]|nil crop
+local function keepFramesOnly(items, frames)
+    local ids = {}
+    local function addTree(object)
+        local state = W.state[object]
+        if state and state.id then
+            ids[state.id] = true
+        end
+        if object.GetRegions then
+            for _, region in ipairs({ object:GetRegions() }) do
+                local regionState = W.state[region]
+                if regionState and regionState.id then
+                    ids[regionState.id] = true
+                end
+            end
+        end
+        if object.GetChildren then
+            for _, child in ipairs({ object:GetChildren() }) do
+                addTree(child)
+            end
+        end
+    end
+    local left, bottom, right, top
+    for _, wanted in ipairs(frames) do
+        local frame = type(wanted) == "string" and sim.G[wanted] or wanted
+        local rect = type(frame) == "table" and frame.IsVisible and frame:IsVisible() and W.computeRect(frame)
+        if rect then
+            addTree(frame)
+            left, bottom = math.min(left or math.huge, rect[1]), math.min(bottom or math.huge, rect[2])
+            right, top = math.max(right or -math.huge, rect[3]), math.max(top or -math.huge, rect[4])
+        end
+    end
+    if not left then
+        return {}, nil
+    end
+    -- The box from the top left: the frames' own, grown to everything drawn for them (a title strip or a close button
+    -- anchored outside its frame's rectangle is still the window's)
+    local boxLeft, boxTop = left, sim.screenHeight - top
+    local boxRight, boxBottom = right, sim.screenHeight - bottom
+    local kept = {}
+    for _, item in ipairs(items) do
+        -- (an item's id is its region's or frame's, or that with what it is, "52221swipe", or a second one, "#2")
+        local id = type(item.i) == "string" and tonumber(item.i:match("^%d+")) or item.i
+        if ids[id] or (item.fg and ids[item.fg]) then
+            kept[#kept + 1] = item
+            if type(item.x) == "number" and type(item.y) == "number" and item.w and item.h then
+                -- (only what shows: an item scrolled out of its scroll frame is drawn, cut to its clip box, to nothing)
+                local itemLeft, itemTop = item.x, item.y
+                local itemRight, itemBottom = item.x + item.w, item.y + item.h
+                local clip = item.cl
+                if clip and #clip >= 4 then
+                    itemLeft, itemTop = math.max(itemLeft, clip[1]), math.max(itemTop, clip[2])
+                    itemRight, itemBottom =
+                        math.min(itemRight, clip[1] + clip[3]), math.min(itemBottom, clip[2] + clip[4])
+                end
+                if itemRight > itemLeft and itemBottom > itemTop then
+                    boxLeft, boxTop = math.min(boxLeft, itemLeft), math.min(boxTop, itemTop)
+                    boxRight, boxBottom = math.max(boxRight, itemRight), math.max(boxBottom, itemBottom)
+                end
+            end
+        end
+    end
+    boxLeft, boxTop = math.max(0, boxLeft - ONLY_MARGIN), math.max(0, boxTop - ONLY_MARGIN)
+    boxRight = math.min(sim.screenWidth, boxRight + ONLY_MARGIN)
+    boxBottom = math.min(sim.screenHeight, boxBottom + ONLY_MARGIN)
+    return kept, { boxLeft, boxTop, boxRight - boxLeft, boxBottom - boxTop }
+end
+
 ---Saves a picture of this moment (the drawn scene) to look at: <the page>/?compare=.last-run/<scenario>/<name>
----(kept in the project's scenarios folder, which the server serving the project shows)
-function steps.saveScene(name)
+---(kept in the project's scenarios folder, which the server serving the project shows). With options.only (frames
+---or their global names), only those frames and what is under them, cut to where they stand, with nothing behind
+---them: a picture of some windows alone (addonsim shot --scene draws it on a transparent background).
+---@param name string
+---@param options? { only?: (table|string)[] }
+function steps.saveScene(name, options)
     local folder = scenariosDir .. "/.last-run/" .. scenarioName
     sim.makeDirectory(folder)
+    local saved = { width = sim.screenWidth, height = sim.screenHeight, items = scene.export() }
+    -- (a table only: saveScene(text:gsub(...)) passes gsub's count along)
+    if type(options) == "table" and options.only then
+        saved.items, saved.crop = keepFramesOnly(saved.items, options.only)
+        saved.transparent = true
+        if #saved.items == 0 then
+            act("saveScene " .. name, false, "none of the frames to keep is shown")
+        end
+    end
     local out = io.open(folder .. "/" .. name .. ".scene.json", "w")
     if out then
-        out:write(
-            require("json").encode({ width = sim.screenWidth, height = sim.screenHeight, items = scene.export() })
-        )
+        out:write(require("json").encode(saved))
         out:close()
     end
     print("picture: " .. PAGE .. "/?compare=.last-run/" .. scenarioName .. "/" .. name)

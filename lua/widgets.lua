@@ -644,6 +644,11 @@ local function setShown(self, isShown)
     end
     local wasVisible = isVisible(self)
     s.shown = isShown
+    -- Where it was hidden, for the inspector's "why is it not shown" (lua/diagnostics.lua): the addon's or the game's
+    -- line that hid it ("MyAddon/Core.lua:42"), and when
+    if not isShown then
+        s.hiddenAt, s.hiddenTime = sim.findCodeLocation(2), sim.now
+    end
     W.touchVisibility()
     sim.touchVisual(self)
     if s.collapsesLayout then
@@ -1910,6 +1915,14 @@ function sim.runScript(frame, script, ...)
     if not s then
         return
     end
+    -- (what the profiler charges these calls to: the script, an OnEvent's event; restored after)
+    local profiler = sim.profiler
+    local previousContext = profiler.context
+    if script == "OnEvent" then
+        profiler.context = (...) or script
+    else
+        profiler.context = script
+    end
     -- An intrinsic type's own handlers (DropdownButton's OnLoad_Intrinsic...) run first and survive SetScript
     local intrinsicHandler = s.intrinsicScripts and s.intrinsicScripts[script]
     if intrinsicHandler then
@@ -1925,6 +1938,7 @@ function sim.runScript(frame, script, ...)
             sim.call(hook, frame, ...)
         end
     end
+    profiler.context = previousContext
 end
 
 -- The scripts that take the mouse: a frame given one (in its XML, or by SetScript or HookScript) gets the mouse, as in

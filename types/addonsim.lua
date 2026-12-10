@@ -435,6 +435,9 @@ function draw() end
 function snapshot(name, within) end
 
 ---Saves a picture of this moment to look at: <scenarios>/.last-run/<scenario>/<name>.scene.json
----(`addonsim shot --scene <scenario>/<name>` makes it a PNG).
+---(`addonsim shot --scene <scenario>/<name>` makes it a PNG). With `only`, some windows alone: those frames (or
+---their global names) and everything under them, cut to where they stand, on a transparent background
+---(`saveScene("map", { only = { "WorldMapFrame", "MyAddonFrame" } })`).
 ---@param name string
-function saveScene(name) end
+---@param options? { only?: (table|string)[] }
+function saveScene(name, options) end

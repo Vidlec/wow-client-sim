@@ -7,6 +7,8 @@ local sim = {
     errorIndex = {},
     chat = {}, -- { text, r, g, b, time }
     stubs = {}, -- ["Type:Method"] = count, for methods and functions the simulator only pretends to have
+    -- [name] = { [addon] = { count, where } }: where an addon's code reached a stand-in first ("Core.lua:12")
+    stubSites = {},
     nextId = 0,
     timers = {}, -- { at, callback, interval, iterations, cancelled }
     eventFrames = {}, -- [event] = { [frame] = true }
@@ -217,21 +219,53 @@ function sim.fullStack(level)
     return table.concat(lines, "\n")
 end
 
-local function traceback(message)
-    local stack = sim.fullStack(2)
-    -- Only the addons' frames are of interest: drop the simulator's own lines
+-- The simulator's own Lua folder, as its chunks name it (whatever the checkout's folder is called: "AddonSim",
+-- "wow-client-sim"), each slash either way: its lines are left out of the stacks shown
+local OWN_FOLDER = ((debug.getinfo(1, "S").short_src or ""):match("^(.*)[/\\]sim%.lua$") or "")
+local OWN_FOLDER_PATTERN = OWN_FOLDER ~= ""
+        and ("^%s*" .. OWN_FOLDER:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0"):gsub("[/\\]", "[/\\]") .. "[/\\]")
+    or nil
+
+---A stack as text from the given level up, the addons' and the game's code only: the simulator's own lines dropped
+function sim.addonStack(level)
+    local stack = sim.fullStack((level or 1) + 1)
     local lines = {}
     for line in stack:gmatch("[^\n]+") do
         -- (the simulator's own files by either slash: Windows writes its paths with backslashes)
         if
             not line:find("^stack traceback")
+            and not (OWN_FOLDER_PATTERN and line:find(OWN_FOLDER_PATTERN))
             and not line:find("AddonSim[/\\]lua[/\\]")
             and not line:find("%[C%]: in function 'xpcall'")
         then
             lines[#lines + 1] = line
         end
     end
-    local problem = { message = message, stack = table.concat(lines, "\n") }
+    -- (the C functions that only carried the call in, below the code: "[C]: in function 'pcall'", "[C]: ?")
+    while #lines > 0 and lines[#lines]:find("^%s*%[C%]") do
+        lines[#lines] = nil
+    end
+    return table.concat(lines, "\n")
+end
+
+---Where the code that called in is: the nearest addon's or the game's line on the stack from the given level up
+---("OneMoreQuest/Core.lua:42"), and that addon's name; nil when only the simulator's code is there
+function sim.findCodeLocation(level)
+    for depth = (level or 2) + 1, (level or 2) + 8 do
+        local info = debug.getinfo(depth, "Sl")
+        if not info then
+            return nil
+        end
+        local path = info.source and info.source:match("^@Interface/AddOns/(.+)$")
+        if path then
+            return path .. ":" .. (info.currentline or 0), path:match("^([^/]+)/")
+        end
+    end
+    return nil
+end
+
+local function traceback(message)
+    local problem = { message = message, stack = sim.addonStack(2) }
     -- An addon's error handler (seterrorhandler) is called where the error happened, as the client does: its
     -- debugstack sees the failing code. The error is reported all the same (finishCall)
     local handler = sim.addonErrorHandler
@@ -276,9 +310,14 @@ local function makeClock()
         )
         if isDeclared then
             local time = ffi.new("addonsim_timespec")
-            return function()
-                ffi.C.clock_gettime(1, time) -- monotonic
-                return tonumber(time.tv_sec) * 1000 + tonumber(time.tv_nsec) / 1e6
+            -- CLOCK_MONOTONIC: 1 on Linux, 6 on macOS (where 1 is no clock: the call failed and the clock stood still,
+            -- every measurement 0). Asked once: a clock that fails falls back to os.clock
+            local monotonic = ffi.os == "OSX" and 6 or 1
+            if ffi.C.clock_gettime(monotonic, time) == 0 then
+                return function()
+                    ffi.C.clock_gettime(monotonic, time)
+                    return tonumber(time.tv_sec) * 1000 + tonumber(time.tv_nsec) / 1e6
+                end
             end
         end
     end
@@ -291,7 +330,21 @@ sim.clock = makeClock()
 -- The time each addon's code takes, as the client's AddOn profiler measures it (C_AddOnProfiler): every call the
 -- simulator makes into code (a handler, a timer, a hook) counts for the addon whose file defines the function, its
 -- own time only (a call it makes into another addon counts for that one); a game tick's sums make the metrics.
-sim.profiler = { byAddon = {}, ticks = 0, isOn = true }
+--
+-- Besides, for the page's profile of an addon (lua/diagnostics.lua): each of its functions' own time, calls and worst
+-- call, the memory its code made (the heap's growth while it ran, a collection on the way left out), and what set each
+-- call going (profiler.context: an OnUpdate, the event of an OnEvent, a timer), since the profile was last reset.
+sim.profiler = {
+    byAddon = {},
+    ticks = 0,
+    isOn = true,
+    -- What the next call is for: a script's name, an OnEvent's event, "timer" (set around the calls, never built)
+    context = nil,
+    -- [function] = { addon, calls, ms, peak, kb, contexts = { [context] = ms } } (the addons', not the game's)
+    functions = setmetatable({}, { __mode = "k" }),
+    -- The game time the profile counts from (reset by the page)
+    since = 0,
+}
 local functionAddons = setmetatable({}, { __mode = "k" }) -- [function] = its addon's name, or false
 local function getFunctionAddon(fn)
     local known = functionAddons[fn]
@@ -303,18 +356,56 @@ local function getFunctionAddon(fn)
     functionAddons[fn] = addon
     return addon
 end
-local runningAddons, chargedFrom = {}, 0
+local runningAddons, runningFunctions, callStarts, callContexts = {}, {}, {}, {}
+local chargedFrom, chargedMemory = 0, 0
+local gcount = collectgarbage
 local function chargeRunning(now)
+    local memory = gcount("count")
     local addon = runningAddons[#runningAddons]
     if addon then
         local entry = sim.profiler.byAddon[addon]
         if not entry then
-            entry = { tick = 0, total = 0, peak = 0, last = 0, recent = {}, recentIndex = 0, over = {} }
+            entry = { tick = 0, total = 0, peak = 0, last = 0, recent = {}, recentIndex = 0, over = {}, ms = 0, kb = 0 }
             sim.profiler.byAddon[addon] = entry
         end
-        entry.tick = entry.tick + (now - chargedFrom)
+        local spent = now - chargedFrom
+        entry.tick = entry.tick + spent
+        entry.ms = entry.ms + spent
+        -- (a collection while it ran shrinks the heap: that stretch counts nothing)
+        local made = memory - chargedMemory
+        if made > 0 then
+            entry.kb = entry.kb + made
+        end
+        local fnEntry = runningFunctions[#runningAddons]
+        if fnEntry then
+            fnEntry.ms = fnEntry.ms + spent
+            if made > 0 then
+                fnEntry.kb = fnEntry.kb + made
+            end
+        end
     end
-    chargedFrom = now
+    chargedFrom, chargedMemory = now, memory
+end
+
+-- An addon's function's entry (not the game's own addons': those only by addon)
+local function getFunctionEntry(fn, addon)
+    local functions = sim.profiler.functions
+    local entry = functions[fn]
+    if entry == nil then
+        entry = not sim.isPlayersAddon(addon) and false
+            or { addon = addon, calls = 0, ms = 0, peak = 0, kb = 0, contexts = {} }
+        functions[fn] = entry
+    end
+    return entry or nil
+end
+
+---The profile starts again from now: every addon's and function's time and memory since (the per-tick metrics stay)
+function sim.resetProfile()
+    sim.profiler.functions = setmetatable({}, { __mode = "k" })
+    for _, entry in pairs(sim.profiler.byAddon) do
+        entry.ms, entry.kb = 0, 0
+    end
+    sim.profiler.since = sim.now
 end
 
 ---A game tick is over: each addon's time in it goes into its metrics (last, peak, the averages, the counts over).
@@ -342,8 +433,20 @@ end
 -- (the results passed straight through: no table or closure made a call, this being every handler, timer and hook)
 local function finishCall(addon, isDone, ...)
     if addon then
-        chargeRunning(sim.clock())
-        runningAddons[#runningAddons] = nil
+        local now = sim.clock()
+        chargeRunning(now)
+        local depth = #runningAddons
+        runningAddons[depth] = nil
+        local fnEntry = runningFunctions[depth]
+        if fnEntry then
+            local took = now - callStarts[depth]
+            if took > fnEntry.peak then
+                fnEntry.peak = took
+            end
+            local context = callContexts[depth] or "other"
+            fnEntry.contexts[context] = (fnEntry.contexts[context] or 0) + took
+        end
+        runningFunctions[depth], callStarts[depth], callContexts[depth] = nil, nil, nil
     end
     if not isDone then
         local problem = ...
@@ -371,10 +474,19 @@ function sim.call(fn, ...)
     if type(fn) ~= "function" then
         return false
     end
-    local addon = sim.profiler.isOn and getFunctionAddon(fn)
+    local profiler = sim.profiler
+    local addon = profiler.isOn and getFunctionAddon(fn)
     if addon then
-        chargeRunning(sim.clock())
-        runningAddons[#runningAddons + 1] = addon
+        local now = sim.clock()
+        chargeRunning(now)
+        local depth = #runningAddons + 1
+        runningAddons[depth] = addon
+        local fnEntry = getFunctionEntry(fn, addon)
+        if fnEntry then
+            fnEntry.calls = fnEntry.calls + 1
+        end
+        -- (false, not nil, for the game's: the three stacks stay as deep as runningAddons)
+        runningFunctions[depth], callStarts[depth], callContexts[depth] = fnEntry or false, now, profiler.context
     end
     return finishCall(addon, xpcall(fn, traceback, ...)) -- (LuaJIT's xpcall passes the arguments on)
 end
@@ -466,6 +578,33 @@ sim.getFunctionFolderAddon = getFunctionFolderAddon
 sim.stackBoundaries = setmetatable({}, { __mode = "k" })
 local boundaries = sim.stackBoundaries
 
+-- Whether an addon is the player's: not the game's own, which are the Blizzard_ ones and every addon of the game's
+-- interface source (middleclass ships there without the prefix). Kept by name; asked again once the addons are read
+local playersAddons = {}
+function sim.isPlayersAddon(name)
+    if not name then
+        return false
+    end
+    local known = playersAddons[name]
+    if known ~= nil then
+        return known
+    end
+    if name:match("^Blizzard_") then
+        playersAddons[name] = false
+        return false
+    end
+    local addons = package.loaded["addons"]
+    local addon = addons and addons.byName and addons.byName[name:lower()]
+    if not addon then
+        return true -- (not read yet: not kept)
+    end
+    local root = sim.config and sim.config.interfaceRoot
+    local folder = (addon.folder or ""):gsub("\\", "/")
+    local isGame = root ~= nil and folder:sub(1, #root + 1):lower() == (root:gsub("\\", "/") .. "/"):lower()
+    playersAddons[name] = not isGame
+    return not isGame
+end
+
 function sim.getCallingAddon()
     for level = 3, MAX_STACK_WALK do
         local info = getinfo(level, "f")
@@ -495,9 +634,23 @@ function sim.noteStub(name)
         end
         local addon = info.func and getFunctionFolderAddon(info.func)
         if addon then
-            if not addon:match("^Blizzard_") then
+            if sim.isPlayersAddon(addon) then
                 sim.stubCallers[name] = sim.stubCallers[name] or {}
                 sim.stubCallers[name][addon] = true
+                -- Where: its first line that reached it, and how often its code did
+                local sites = sim.stubSites[name]
+                if not sites then
+                    sites = {}
+                    sim.stubSites[name] = sites
+                end
+                local site = sites[addon]
+                if site then
+                    site.count = site.count + 1
+                else
+                    local line = getinfo(level, "Sl")
+                    local path = line and line.source and line.source:match("^@Interface/AddOns/[^/]+/(.+)$")
+                    sites[addon] = { count = 1, where = path and (path .. ":" .. (line.currentline or 0)) or nil }
+                end
             end
             break
         end
@@ -644,11 +797,14 @@ tickFrame = function(elapsed)
     table.sort(due, function(first, second)
         return first.at < second.at
     end)
+    local previousContext = sim.profiler.context
+    sim.profiler.context = "timer"
     for _, timer in ipairs(due) do
         if not timer.cancelled then
             sim.call(timer.callback, timer.handle)
         end
     end
+    sim.profiler.context = previousContext
     local timersDone = clock()
     -- In the order they were made, sorted again only when one starts or stops updating
     if updatingVersion ~= sim.onUpdateVersion then

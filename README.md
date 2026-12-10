@@ -140,11 +140,29 @@ first run from nothing).
 - **Quests**: find quests and quest givers, accept, progress, complete and hand in.
 - **Party**: invite simulated members; those with an addon (Questie, or one a project's plugin registers) speak its
   protocol.
-- **Addons**: switch the addons in your folder on and off (with what they need), see how long each took to load, and read
-  or reset its saved variables.
-- **Inspect**: the frames under the mouse, with their names, strata and levels.
-- **Events, Errors, Console** (the drawer): every event fired, with a filter; errors with their whole stack; Lua run
-  in the game's global scope.
+- **Addons**: switch the addons in your folders on and off (with what they need), see how long each took to load. Each
+  addon's **Diagnose** drawer shows what the simulator saw its code do, which the game never tells you (a row with
+  something to fix says "N findings"):
+  - **Profile**: its functions by their own time, with calls, average, worst call, memory made, and what set them going
+    (OnUpdate, an event, a timer); live, and started again at will.
+  - **Globals**: each global its code created, with the line: a forgotten `local` first, names another addon may share,
+    and those meant (saved variables, slash commands, its namespace); and the game's globals it replaced (in the game,
+    taint: hook with hooksecurefunc instead).
+  - **Stand-ins**: what it reached that the simulator only pretends to have, and the line that did: check those paths
+    in the game.
+  - **Blocked**: the protected actions refused to it (the taint log): a protected frame shown, hidden, moved or resized
+    by its code in combat (ADDON_ACTION_BLOCKED, "Interface action failed because of an AddOn"), a protected function
+    called (ADDON_ACTION_FORBIDDEN), each with the stack.
+- **Saved variables** (an addon's row): read the file; edit it (saved, then the game reloads, as the game reads saved
+  variables only as it loads; Lua that does not load is refused); keep snapshots of the values in the game and restore
+  them; take in the addon's files from the game's WTF folder (the account's, a character's), to start from a real
+  character's or an older version's settings. The game's files are only read.
+- **Inspect**: the frames under the mouse, with their names, strata and levels; or a frame found by its name, one not
+  shown too. A frame's details say why it is not on the screen: hidden (and the line that hid it), a hidden parent, no
+  alpha, no anchors, no size, off the screen, clipped away, nothing to draw, or what covers it.
+- **Events, Errors, Console** (the drawer): every event fired, with a filter; errors with their whole stack; the
+  actions blocked (the taint log); the stand-ins your addons reached, with the line of each; Lua run in the game's
+  global scope.
 
 `?tab=addons` (or any tab's name) opens the page on that panel.
 
@@ -265,6 +283,9 @@ which documents each function), a small API kept stable:
 
 ## Tools
 
+- `addonsim check [addon ...]`: a fresh game with the project's addons, run a few seconds (`--seconds N`), then what
+  each addon's code did that the game never says (as the Diagnose drawer has it). Exits 1 when one leaked a global,
+  replaced one of the game's, or had an action blocked: for CI.
 - `recorder/AddonSimRecorder`: an addon for the real game. `/asrec start|stop` records quest, place and fight events
   to replay in a scenario (`replay(path)`); `/asrec api` dumps the client's API surface, console variables and
   constants for the simulator to match; `/asrec probe` measures how the client behaves where its code does not say

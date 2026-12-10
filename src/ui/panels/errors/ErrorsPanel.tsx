@@ -1,16 +1,52 @@
-// The Errors panel: the Lua errors so far (each with where it came from and its stack), cleared at will; and what the
-// simulator only pretends exists that your addons reached (templates, strings, functions: candidates to add)
-import { CircleCheck, TrashBin, TriangleExclamation } from "@gravity-ui/icons";
+// The Errors panel: the Lua errors so far (each with where it came from and its stack), cleared at will; the protected
+// actions refused to addons (the taint log: ADDON_ACTION_BLOCKED and FORBIDDEN, each with the code's path); and what
+// the simulator only pretends exists that your addons reached (templates, strings, functions), with the line of each
+// addon that reached it
+import { CircleCheck, Lock, TrashBin, TriangleExclamation } from "@gravity-ui/icons";
 import { Accordion, Button, Chip } from "@heroui/react";
 import { CopyButton, EmptyState } from "../../components/bits.tsx";
 import { Section } from "../../components/Section.tsx";
 import { api } from "../../sim/api.ts";
 import { useSimState, useTask } from "../../sim/hooks.ts";
-import type { SimError, Stub } from "../../sim/types.ts";
+import type { BlockedAction, SimError, Stub } from "../../sim/types.ts";
 import { ErrorCard } from "./ErrorCard.tsx";
 
 const NO_ERRORS: SimError[] = [];
 const NO_STUBS: Stub[] = [];
+const NO_BLOCKED: BlockedAction[] = [];
+
+const Blocked = () => {
+  const blocked = useSimState((state) => state.blocked ?? NO_BLOCKED, NO_BLOCKED);
+  if (blocked.length === 0) return null;
+  return (
+    <Section
+      title="Blocked actions"
+      icon={<Lock className="size-3.5" />}
+      description="Protected actions the game refuses to an addon's code: a protected frame shown, hidden or moved in combat, a protected function called. In the game: “Interface action failed because of an AddOn”"
+    >
+      <ul className="flex flex-col gap-2">
+        {blocked.map((entry) => (
+          <li key={`${entry.kind}${entry.action}${entry.stack}`} className="flex flex-col gap-1 text-[12px]">
+            <span className="flex flex-wrap items-center gap-1.5">
+              <Chip size="sm" variant="soft" color={entry.kind === "blocked" ? "danger" : "warning"}>
+                {entry.kind === "blocked" ? "blocked" : "forbidden"}
+              </Chip>
+              <span className="font-mono">{entry.action}</span>
+              <span className="text-muted">
+                by {entry.addon || "an addon"} · {entry.count}×{entry.inCombat ? " · in combat" : ""}
+              </span>
+            </span>
+            {entry.stack && (
+              <pre className="overflow-x-auto rounded bg-[#0b0d10] p-2 font-mono text-[11px] leading-relaxed text-[#c9d1d9]">
+                {entry.stack}
+              </pre>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+};
 
 const Stubs = () => {
   const stubs = useSimState((state) => state.stubs, NO_STUBS);
@@ -35,9 +71,13 @@ const Stubs = () => {
                   <span className="font-mono break-words text-foreground">{name}</span>
                   {note && <span className="text-[11px] text-muted">({note}</span>}
                   <div className="flex flex-wrap gap-1">
-                    {stub.addons?.map((addon) => (
-                      <Chip key={addon} size="sm" variant="soft" color="accent">
-                        {addon}
+                    {(stub.sites?.length
+                      ? stub.sites
+                      : (stub.addons ?? []).map((addon) => ({ addon, where: undefined }))
+                    ).map((site) => (
+                      <Chip key={site.addon} size="sm" variant="soft" color="accent">
+                        {site.addon}
+                        {site.where && <span className="ml-1 font-mono opacity-80">{site.where}</span>}
                       </Chip>
                     ))}
                   </div>
@@ -105,6 +145,7 @@ export const ErrorsPanel = () => {
           <ErrorCard key={`${error.message}${error.time ?? ""}`} error={error} isOpenAtFirst={index === 0} />
         ))
       )}
+      <Blocked />
       <Stubs />
     </>
   );

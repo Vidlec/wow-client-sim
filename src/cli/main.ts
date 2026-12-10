@@ -21,11 +21,16 @@ The live game (the daemon's: kept between commands; its clock moves only in step
                               frames whose name or text holds it; --all: every addon's (default: the project's)
                               --frame <ref>: one frame in detail; --at x,y: the frames under a point; --limit N
   state                       the character, the quest log, the game's clock, the last chat lines
-  shot [--frame <ref>] [--scene <saved>] [--out file.png] [--scale 2]   a PNG of the screen (prints its path)
+  shot [--frame <ref>] [--scene <saved>] [--out file.png|.webp] [--scale 2] [--transparent] [--quality 0.9]
+                              a PNG (or WebP, by --out's extension) of the screen (prints its path); --transparent:
+                              nothing behind the interface (a scene saved with only is so); --quality: WebP's, 0 to 1
   click <target> [--right]    a frame (#id, Name, Name.key), text on screen, or x,y
   key <KEY>  |  event <EVENT> [args...]  |  slash </command ...>
   reload                      /reload in the game (saved variables kept)
   reset                       a fresh game, nothing played
+  check [addon ...]           a fresh game run a few seconds, then what each of your addons' code did that the game
+                              never says: globals leaked, the game's replaced, actions blocked in combat, stand-ins
+                              reached, its busiest functions; exits 1 when there is something to fix  (--seconds N)
 Other
   data <Table> [text]         a table of the game's data (DB2: SpellEffect, ItemSparse...), rows holding text
   data quests|npcs <text>     quests or creatures by name or id, as the game's data has them
@@ -37,7 +42,19 @@ Other
 
 type Args = { positional: string[]; flags: Map<string, string | true> };
 
-const VALUE_FLAGS = new Set(["--frame", "--scene", "--out", "--scale", "--at", "--limit", "--jobs", "--login", "-f"]);
+const VALUE_FLAGS = new Set([
+  "--frame",
+  "--scene",
+  "--out",
+  "--scale",
+  "--quality",
+  "--at",
+  "--limit",
+  "--jobs",
+  "--login",
+  "--seconds",
+  "-f",
+]);
 
 const parseArgs = (args: string[]): Args => {
   const positional: string[] = [];
@@ -191,6 +208,79 @@ const runData = async (project: Project, args: Args): Promise<number> => {
   return 0;
 };
 
+/** One addon's findings, as `check` prints them (lua/diagnostics.lua's report) */
+type CheckReport = {
+  addon: string;
+  globals: { name: string; where?: string; verdict: string; reason: string }[];
+  replaced: { name: string; where?: string; type: string; note: string }[];
+  stubs: { name: string; count: number; where?: string }[];
+  blocked: { kind: string; action: string; count: number; stack: string }[];
+  profile: {
+    seconds: number;
+    msPerSecond: number;
+    kbPerSecond: number;
+    functions: { where: string; calls: number; ms: number; peak: number; trigger: string }[];
+  };
+};
+
+/**
+ * A fresh game, its clock run a few seconds (OnUpdate and timers going), then each of the player's addons' findings;
+ * exits 1 when one leaked a global, replaced one of the game's or had an action blocked
+ */
+const runCheck = async (sim: Sim, args: Args): Promise<number> => {
+  const seconds = Math.max(0, Number(text(args, "--seconds") ?? 5) || 0);
+  await sim.reset();
+  const waited = await sim.eval(`wait(${seconds})`);
+  if (!waited.ok) note(`the game did not run on: ${waited.error ?? "?"}`);
+  const named = new Set(args.positional.map((name) => name.toLowerCase()));
+  const summary = ((await sim.host({ op: "diagnostics" })).addons ?? []) as { addon: string }[];
+  const names = summary.map((row) => row.addon).filter((name) => named.size === 0 || named.has(name.toLowerCase()));
+  const reports: CheckReport[] = [];
+  for (const name of names)
+    reports.push((await sim.host({ op: "diagnostics", addon: name })) as unknown as CheckReport);
+  const toFix = (report: CheckReport): number =>
+    report.globals.filter((entry) => entry.verdict === "leak").length + report.replaced.length + report.blocked.length;
+  const failing = reports.filter((report) => toFix(report) > 0).length;
+  printOr(args, reports, () => {
+    if (reports.length === 0) {
+      return named.size > 0 ? "none of those addons loaded" : "no addon of yours loaded (addonsim check <addon>)";
+    }
+    const lines: string[] = [];
+    for (const report of reports) {
+      const leaks = report.globals.filter((entry) => entry.verdict === "leak");
+      const shared = report.globals.filter((entry) => entry.verdict === "shared");
+      const { profile } = report;
+      lines.push(
+        `${report.addon}  ${leaks.length} leaked · ${report.replaced.length} replaced · ${report.blocked.length} blocked · ${report.stubs.length} stand-ins · ${profile.msPerSecond} ms/s · ${profile.kbPerSecond} KB/s`,
+      );
+      for (const entry of leaks) lines.push(`  leak      ${entry.name}  ${entry.where ?? "?"}  ${entry.reason}`);
+      for (const entry of report.replaced)
+        lines.push(`  replaced  ${entry.name}  ${entry.where ?? "?"}  ${entry.note}`);
+      for (const entry of report.blocked) {
+        lines.push(
+          `  blocked   ${entry.action} ×${entry.count}${entry.stack ? `\n${entry.stack.replace(/^/gm, "            ")}` : ""}`,
+        );
+      }
+      for (const entry of shared) lines.push(`  shared    ${entry.name}  ${entry.where ?? "?"}  ${entry.reason}`);
+      for (const entry of report.stubs.slice(0, 10)) {
+        lines.push(`  stand-in  ${entry.name} ×${entry.count}  ${entry.where ?? ""}`);
+      }
+      for (const entry of profile.functions.slice(0, 3)) {
+        lines.push(
+          `  busiest   ${entry.where} (${entry.trigger})  ${entry.ms} ms in ${entry.calls} calls, worst ${entry.peak} ms`,
+        );
+      }
+    }
+    lines.push(
+      failing > 0
+        ? `${failing} of ${reports.length} addons have something to fix (leaked globals, the game's replaced, actions blocked)`
+        : `nothing to fix in ${reports.length} ${reports.length === 1 ? "addon" : "addons"} (after ${seconds} s of game time)`,
+    );
+    return lines.join("\n");
+  });
+  return failing > 0 ? 1 : 0;
+};
+
 const runLive = async (command: string, project: Project, args: Args): Promise<number> => {
   const format = await import("../sdk/format.ts");
   const sim = await connectSim(project, args);
@@ -278,6 +368,8 @@ const runLive = async (command: string, project: Project, args: Args): Promise<n
           ...(scene ? { scene } : {}),
           ...(out ? { out: resolve(out) } : {}),
           ...(scale > 0 ? { scale } : {}),
+          ...(args.flags.has("--transparent") ? { transparent: true } : {}),
+          ...(Number(text(args, "--quality")) > 0 ? { quality: Number(text(args, "--quality")) } : {}),
         });
         printOr(args, shot, () => format.formatShot(shot));
         return 0;
@@ -309,6 +401,8 @@ const runLive = async (command: string, project: Project, args: Args): Promise<n
         say(`a fresh game (${reset.wasWarm ? "warm" : "booted"}, ${reset.seconds.toFixed(2)} s)`);
         return 0;
       }
+      case "check":
+        return runCheck(sim, args);
     }
     return 2;
   } finally {
@@ -407,6 +501,7 @@ const main = async (): Promise<number> => {
     case "slash":
     case "reload":
     case "reset":
+    case "check":
       return runLive(command, project, args);
   }
   note(`no command ${command} (addonsim help)`);

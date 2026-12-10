@@ -46,10 +46,11 @@ bun addonsim test                  # the whole suite, before you finish
 | `eval '<lua>'`, `eval -f file.lua`, `eval -` | Lua in the live game, in a scenario's environment. One expression prints its value (`=> ...`; frames as `<Button Name #id>`). |
 | `ui [text]` | The shown frames of the project's addons: `label [ref] [Type] x,y WxH [mouse] "text"`, indented under the frames they hang in. With text: frames of any addon whose name or text holds it. `--all`: every frame. `--frame <ref>`: one frame in detail (anchors, scripts, children). `--at x,y`: the frames under a point. |
 | `state` | Character, position, quest log with counts, target, game clock, last chat lines. |
-| `shot` | A PNG of the screen (about 1 s). `--frame <ref>` cuts it to a frame, `--scene <scenario>/<name>` draws a scene a scenario saved, `--out file.png`, `--scale 2`. |
+| `shot` | A PNG of the screen (about 1 s). `--frame <ref>` cuts it to a frame, `--scene <scenario>/<name>` draws a scene a scenario saved, `--out file.png` (or `.webp`: WebP with alpha, a tenth of the bytes; `--quality 0.9`), `--scale 2`, `--transparent` (nothing behind the interface: a picture with alpha). |
 | `click <target>` | A frame (`#id`, `Name`, `Name.key`), text on screen (the topmost that says it), or `x,y`. `--right`. |
 | `key <KEY>`, `event <EVENT> [args]`, `slash <command>` | A key (`M`, `ESCAPE`, `SHIFT-1`), an event fired at the addons, a slash command (`slash reload` is `/reload`). |
 | `reload`, `reset` | /reload in the live game; a fresh game. |
+| `check [addon ...]` | A fresh game run a few seconds (`--seconds N`), then what each of the project's addons' code did that the game never says: globals leaked (with the line), the game's globals replaced, protected actions blocked in combat (with the stack), stand-ins reached, the busiest functions. Exit code 1 when one leaked, replaced or was blocked. |
 | `data <Table> [text]` | A DB2 table of the client (`SpellEffect`, `ItemSparse`, `UiMap`...), rows holding text. `data quests <text>`, `data npcs <text>`: the game's quest and creature data. |
 | `docs [step]`, `docs cli` | The scenario API, one line a step; one step whole. |
 | `serve` | The simulator's page for this project, to play in a browser (port from the settings, 8765). |
@@ -76,6 +77,7 @@ expectText("Plainstrider Menace")        -- text anywhere on screen
 click("Plainstrider Menace")
 snapshot("tracker", "MyAddonFrame")      -- compared with sim/scenarios/golden/<scenario>/tracker.txt
 saveScene("after-click")                 -- a picture to look at: addonsim shot --scene <scenario>/after-click
+saveScene("map", { only = { "WorldMapFrame", "MyAddonFrame" } })  -- those windows alone, cut to them, transparent
 ```
 
 ## Recipes
@@ -88,6 +90,10 @@ saveScene("after-click")                 -- a picture to look at: addonsim shot 
   scale 1 is 1366x768; a frame is cheaper.
 - **Add a scenario.** A new `sim/scenarios/<name>.lua`; `bun addonsim run <name>`; then `bun addonsim test`.
   Snapshots are written by their first run; `--update` accepts a changed one (look at it first: `shot --scene`).
+- **Find code mistakes the game hides.** `bun addonsim check`: a forgotten `local` (a global the addon made), the
+  game's function replaced (taint in the game), a protected frame touched in combat. In a scenario:
+  `require("diagnostics").report("MyAddon")` (globals, replaced, stubs, blocked, profile) and
+  `require("diagnostics").explainFrame(G.MyFrame)` (why a frame is not on the screen).
 - **Look up an id.** `bun addonsim data quests "Plainstrider"`, `data npcs Kobold`, `data ItemSparse "Linen Cloth"`.
 - **A script over the game's data or the game:** the SDK (below), with `bun some-script.ts`.
 

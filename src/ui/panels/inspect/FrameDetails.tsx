@@ -1,9 +1,11 @@
-// One frame's details, as the inspector opens them: where it hangs (its parents, each a link), what it is and who
-// made it, where it is on screen and what it takes; its anchors, scripts, attributes and children (each a link)
-import { Xmark } from "@gravity-ui/icons";
+// One frame's details, as the inspector opens them: why it is not on the screen when it is not (hidden, and by which
+// line; a hidden parent, no alpha, no place, no size, off the screen...), where it hangs (its parents, each a link),
+// what it is and who made it, where it is on screen and what it takes; its anchors, scripts, attributes and children
+// (each a link)
+import { CircleCheckFill, EyeSlash, Xmark } from "@gravity-ui/icons";
 import { Accordion, Breadcrumbs, Button, Chip } from "@heroui/react";
 import { CopyButton, Facts } from "../../components/bits.tsx";
-import type { InspectedFrameInfo } from "../../sim/types.ts";
+import type { FrameExplanation, InspectedFrameInfo } from "../../sim/types.ts";
 
 type Props = { info: InspectedFrameInfo; onOpen: (id: number) => void; onClose: () => void };
 
@@ -16,6 +18,35 @@ const Link = ({ id, children, onOpen }: { id: number; children: string; onOpen: 
     {children}
   </button>
 );
+
+/** Why it is not on the screen, or that it is; and what else is worth a look */
+const Visibility = ({ explanation }: { explanation: FrameExplanation }) => {
+  const { isShowing, reasons, notes } = explanation;
+  const lines = [
+    ...reasons.map((line) => ({ ...line, isReason: true })),
+    ...notes.map((line) => ({ ...line, isReason: false })),
+  ];
+  return (
+    <div
+      className={`flex flex-col gap-1 rounded-lg border px-3 py-2 ${isShowing ? "border-separator" : "border-warning/40 bg-warning/5"}`}
+    >
+      <span className="flex items-center gap-1.5 text-[12.5px] font-medium">
+        {isShowing ? (
+          <CircleCheckFill className="size-3.5 text-success" />
+        ) : (
+          <EyeSlash className="size-3.5 text-warning" />
+        )}
+        {isShowing ? "On the screen" : "Not on the screen"}
+      </span>
+      {lines.map((line) => (
+        <span key={line.text} className={`text-[12px] ${line.isReason ? "" : "text-muted"}`}>
+          {line.text}
+          {line.where && <span className="ml-1.5 font-mono text-[11px] text-accent">{line.where}</span>}
+        </span>
+      ))}
+    </div>
+  );
+};
 
 export const FrameDetails = ({ info, onOpen, onClose }: Props) => {
   const takes = [info.mouse && "mouse", info.wheel && "wheel", info.keyboard && "keyboard"].filter(Boolean).join(", ");
@@ -80,6 +111,7 @@ export const FrameDetails = ({ info, onOpen, onClose }: Props) => {
           <Xmark />
         </Button>
       </div>
+      {info.explanation && <Visibility explanation={info.explanation} />}
       {info.path.length > 0 && (
         <Breadcrumbs className="flex-wrap text-[12px]">
           {info.path.map((parent) => (

@@ -2,6 +2,7 @@
 -- mixins, LibStub, colours and the many small helpers FrameXML adds. Game state (character, quests, map) is
 -- in game.lua; the interface's own frames (UIParent, tooltips, menus) in ui.lua.
 local sim = require("sim")
+local noteGlobal = require("diagnostics").noteGlobal
 local W = require("widgets")
 
 local api = {}
@@ -1814,6 +1815,13 @@ function api.install(config)
                 return nil
             end
             return nil
+        end,
+        -- A new global: set, and noted when an addon's line set it (lua/diagnostics.lua: a forgotten local...)
+        __newindex = function(table, key, value)
+            rawset(table, key, value)
+            if value ~= nil then
+                noteGlobal(key)
+            end
         end,
     })
 end

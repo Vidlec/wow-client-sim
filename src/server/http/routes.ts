@@ -2,14 +2,15 @@
 // for (input, slash commands, game actions, settings, the addons switched on or off). The setup's own routes are in
 // setupRoutes.ts.
 import { existsSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import type { SetupNeeded } from "../../shared/setup.ts";
 import { changeAddons, readCatalog } from "../addonCatalog.ts";
 import { listAddonSourcesCached } from "../addonSources.ts";
 import type { App } from "../app.ts";
-import { CACHE_DIR, SAVED_DIR, SCENARIOS_DIR } from "../config.ts";
+import { CACHE_DIR, SCENARIOS_DIR } from "../config.ts";
 import type { InputEvent } from "../sceneStream.ts";
 import { bytes, cachedBytes, json, jsonText, notFound, readBody } from "./respond.ts";
+import { createSavedRoutes, getSavedFile } from "./savedRoutes.ts";
 import { createSetupRoutes } from "./setupRoutes.ts";
 
 type Handler = (request: Request, url: URL) => Promise<Response> | Response;
@@ -56,12 +57,6 @@ const readState = async (app: App): Promise<Response> => {
   return jsonText(`${text.slice(0, -1)},${extra.slice(1)}`);
 };
 
-/** An addon's saved variables file (saved/<Addon>.lua), its name kept to a plain file name */
-const savedFile = (addon: unknown): { name: string; path: string } => {
-  const name = basename(String(addon ?? ""));
-  return { name, path: join(SAVED_DIR, `${name}.lua`) };
-};
-
 /** A saved scene of the runner, for the comparison page: only files under the scenarios folder (the served
  * project's, else the simulator's own), read only */
 const readSnapshot = (scenariosDir: string, relative: string): Response => {
@@ -81,6 +76,7 @@ export const createRoutes = (app: App): RouteTable => {
 
   const routes: RouteTable = {
     ...createSetupRoutes(app),
+    ...createSavedRoutes(app),
     "/api/state": { GET: () => readState(app) },
     "/api/addonCatalog": {
       GET: () => json(readCatalog(config, app.project?.addons)),
@@ -101,7 +97,7 @@ export const createRoutes = (app: App): RouteTable => {
     },
     "/api/saved": {
       GET: (_request, url) => {
-        const { name, path } = savedFile(url.searchParams.get("addon"));
+        const { name, path } = getSavedFile(url.searchParams.get("addon"));
         if (!name || !existsSync(path)) return json({ addon: name, text: null });
         const text = readFileSync(path, "utf8").slice(0, SAVED_READ_LIMIT);
         return json({ addon: name, text, bytes: statSync(path).size });
@@ -177,6 +173,17 @@ export const createRoutes = (app: App): RouteTable => {
     },
     "/api/game": { POST: async (request) => ask({ ...(await readBody(request)), op: "game" }) },
     "/api/frameInfo": { POST: async (request) => ask({ op: "frameInfo", frameId: (await readBody(request)).id }) },
+    "/api/findFrames": {
+      POST: async (request) => ask({ op: "findFrames", text: String((await readBody(request)).text ?? "") }),
+    },
+    // An addon's findings (lua/diagnostics.lua); with none named, a line for each of the player's addons
+    "/api/diagnostics": {
+      POST: async (request) => {
+        const addon = (await readBody(request)).addon;
+        return ask(typeof addon === "string" ? { op: "diagnostics", addon } : { op: "diagnostics" });
+      },
+    },
+    "/api/resetProfile": { POST: () => ask({ op: "resetProfile" }) },
     "/api/inspect": {
       POST: async (request) => {
         const body = await readBody(request);
@@ -196,7 +203,7 @@ export const createRoutes = (app: App): RouteTable => {
       // An addon's saved variables cleared: the file goes, and the addon starts fresh at the reload. Stopped without
       // saving first: the running addon would write them back as it closes
       POST: async (request) => {
-        const { name, path } = savedFile((await readBody(request)).addon);
+        const { name, path } = getSavedFile((await readBody(request)).addon);
         await host.stop(false);
         if (name && existsSync(path)) rmSync(path);
         return json({ boot: await host.start() });

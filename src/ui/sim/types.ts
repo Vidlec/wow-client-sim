@@ -77,7 +77,13 @@ export type LoadedAddon = {
 export type SimEvent = { event: string; time: number; args: string[] };
 export type ChatLine = { text: string; r: number; g: number; b: number; time: number };
 export type SimError = { message: string; stack?: string; count?: number; time?: number };
-export type Stub = { name: string; count: number; addons?: string[] };
+export type Stub = {
+  name: string;
+  count: number;
+  addons?: string[];
+  /** Where each addon's code reached it first */
+  sites?: { addon: string; where?: string; count: number }[];
+};
 
 export type DialogOffer = { questID: number; title: string; questLevel: number };
 export type DialogActive = { questID: number; title: string; questLevel?: number; isComplete: boolean };
@@ -125,6 +131,8 @@ export type SimulatorPerf = {
 
 export type SimState = {
   errors: SimError[];
+  /** The protected actions refused lately (the taint log), newest first */
+  blocked?: BlockedAction[];
   chat: ChatLine[];
   profile: Profile;
   questLog: LoggedQuest[];
@@ -235,10 +243,21 @@ export type SavedFile = { addon: string; text: string | null; bytes?: number };
 
 export type UiMap = { id: number; name: string; type: number; parent: number };
 
+/** Why a frame is not on the screen (lua/diagnostics.lua): what keeps it away, and what else is worth a look */
+export type FrameExplanation = {
+  isShowing: boolean;
+  reasons: { text: string; where?: string }[];
+  notes: { text: string; where?: string }[];
+};
+
+/** A frame found by its name */
+export type FoundFrame = { id: number; name: string; type: string; visible: boolean; creator?: string };
+
 export type InspectedFrameInfo = {
   frameId: number;
   name: string;
   type: string;
+  explanation?: FrameExplanation;
   creator?: string;
   path: { id: number; name: string }[];
   points: { point: string; relative: string; relativePoint: string; x: number; y: number }[];
@@ -261,3 +280,75 @@ export type InspectedFrameInfo = {
 
 export type ExecAnswer = { output?: string[]; result?: string; error?: string };
 export type ServerSettings = { paused: boolean; speed: number; autoReload: boolean };
+
+// What the diagnostics find in an addon's code (lua/diagnostics.lua) ------------------------------------------------
+
+/** A global an addon's code created: a forgotten local ("leak"), one another addon may share, or one it means */
+export type CreatedGlobal = { name: string; where?: string; verdict: "leak" | "shared" | "fine"; reason: string };
+
+/** One of the game's globals an addon replaced: its function in place of the game's, or a value changed */
+export type ReplacedGlobal = { name: string; where?: string; type: string; note: string };
+
+/** A stand-in of the simulator an addon's code reached, how often, and its first line that did */
+export type StubSite = { name: string; count: number; where?: string };
+
+/** A protected action refused: a protected frame's method in combat, or a protected function */
+export type BlockedAction = {
+  kind: "blocked" | "forbidden";
+  action: string;
+  addon: string;
+  count: number;
+  time: number;
+  inCombat: boolean;
+  stack: string;
+};
+
+/** One of an addon's functions in the profile: its own time, calls, worst call, memory made, what set it going */
+export type ProfiledFunction = {
+  where: string;
+  calls: number;
+  ms: number;
+  average: number;
+  peak: number;
+  kb: number;
+  trigger: string;
+  triggers: { name: string; ms: number }[];
+};
+
+export type AddonProfile = {
+  /** Game seconds the profile covers */
+  seconds: number;
+  ms: number;
+  kb: number;
+  msPerSecond: number;
+  kbPerSecond: number;
+  functions: ProfiledFunction[];
+};
+
+export type DiagnosticsReport = {
+  addon: string;
+  globals: CreatedGlobal[];
+  replaced: ReplacedGlobal[];
+  stubs: StubSite[];
+  blocked: BlockedAction[];
+  profile: AddonProfile;
+};
+
+/** A line for each of the player's addons: the counts that need a look */
+export type DiagnosticsSummary = {
+  addon: string;
+  leaks: number;
+  shared: number;
+  replaced: number;
+  stubs: number;
+  blocked: number;
+  msPerSecond: number;
+  kbPerSecond: number;
+};
+
+// An addon's saved variables beyond the file (src/server/http/savedRoutes.ts)
+
+export type SavedSnapshot = { id: string; label: string; at: string; bytes: number };
+export type SavedSource = { path: string; label: string; bytes: number; modified: string };
+/** A change of the saved variables: the game restarted with them, or what was wrong with the text */
+export type SavedChange = { boot?: { ready?: boolean; errors?: number }; problem?: string };

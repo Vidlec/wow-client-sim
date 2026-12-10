@@ -1929,7 +1929,66 @@ function ui.loadMapArt(readTable)
                     maxScale = layer.maxScale or 1,
                     additionalZoomSteps = layer.additionalZoomSteps or 0,
                 },
+                overlays = {},
             }
+        end
+    end
+    ui.loadMapOverlays(readTable, artByMap)
+end
+
+---The maps' explored areas (WorldMapOverlay, WorldMapOverlayTile): each overlay as C_MapExplorationInfo's
+---GetExploredMapTextures gives it, in the art's pixels, its tiles' files row by row. Every one is kept: the
+---simulator's character has explored the whole world (no fog of war on its maps).
+function ui.loadMapOverlays(readTable, artByMap)
+    local overlaysByArt, overlaysById = {}, {}
+    for _, row in ipairs(readTable("WorldMapOverlay") or {}) do
+        local id, artId = tonumber(row.ID), tonumber(row.UiMapArtID)
+        if id and artId then
+            local overlay = {
+                textureWidth = tonumber(row.TextureWidth) or 0,
+                textureHeight = tonumber(row.TextureHeight) or 0,
+                offsetX = tonumber(row.OffsetX) or 0,
+                offsetY = tonumber(row.OffsetY) or 0,
+                isShownByMouseOver = false,
+                isDrawOnTopLayer = false,
+                hitRect = {
+                    top = tonumber(row.HitRectTop) or 0,
+                    bottom = tonumber(row.HitRectBottom) or 0,
+                    left = tonumber(row.HitRectLeft) or 0,
+                    right = tonumber(row.HitRectRight) or 0,
+                },
+                tiles = {},
+            }
+            overlaysById[id] = overlay
+            overlaysByArt[artId] = overlaysByArt[artId] or {}
+            table.insert(overlaysByArt[artId], overlay)
+        end
+    end
+    for _, row in ipairs(readTable("WorldMapOverlayTile") or {}) do
+        local overlay = overlaysById[tonumber(row.WorldMapOverlayID) or 0]
+        if overlay and (tonumber(row.LayerIndex) or 0) == 0 then
+            table.insert(overlay.tiles, {
+                row = tonumber(row.RowIndex) or 0,
+                column = tonumber(row.ColIndex) or 0,
+                fileId = tonumber(row.FileDataID),
+            })
+        end
+    end
+    for _, overlays in pairs(overlaysByArt) do
+        for _, overlay in ipairs(overlays) do
+            table.sort(overlay.tiles, function(a, b)
+                return a.row < b.row or (a.row == b.row and a.column < b.column)
+            end)
+            overlay.fileDataIDs = {}
+            for _, tile in ipairs(overlay.tiles) do
+                overlay.fileDataIDs[#overlay.fileDataIDs + 1] = tile.fileId
+            end
+            overlay.tiles = nil
+        end
+    end
+    for mapId, artId in pairs(artByMap) do
+        if ui.mapArt[mapId] then
+            ui.mapArt[mapId].overlays = overlaysByArt[artId] or {}
         end
     end
 end

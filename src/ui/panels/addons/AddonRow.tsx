@@ -2,14 +2,14 @@
 // colours), and only what needs a look (a change waiting, not loaded, a missing dependency, a costly tick). A click
 // opens the rest: its notes, what it requires, works with and is required by (each a link to that addon), its load
 // time and tick, its folder and its saved variables.
-import { ChevronDown, ChevronRight, Database } from "@gravity-ui/icons";
+import { ChevronDown, ChevronRight, Database, Pulse } from "@gravity-ui/icons";
 import { Button, Label, Switch, Tooltip } from "@heroui/react";
 import { memo, useState } from "react";
 import { isGameAddon } from "../../../shared/addonDeps.ts";
 import { formatBytes } from "../../components/format.ts";
 import { plainWowText, WowText } from "../../components/WowText.tsx";
 import { textureUrl } from "../../engine/textures.ts";
-import type { CatalogAddon, LoadedAddon } from "../../sim/types.ts";
+import type { CatalogAddon, DiagnosticsSummary, LoadedAddon } from "../../sim/types.ts";
 
 /** How an addon stands after the changes waiting: on or off, and why it changes */
 export type Planned = { isOn: boolean; change: "asked" | "brought" | "takenOut" | null };
@@ -38,6 +38,9 @@ type Props = {
   onOpen: () => void;
   onToggle: (isOn: boolean) => void;
   onSaved: () => void;
+  /** What the diagnostics found in it (the player's addons, once loaded) */
+  diagnosis: DiagnosticsSummary | undefined;
+  onDiagnose: () => void;
   /** Show another addon of the list (a dependency's link) */
   onReveal: (name: string) => void;
 };
@@ -133,6 +136,8 @@ export const AddonRow = memo(
     onOpen,
     onToggle,
     onSaved,
+    diagnosis,
+    onDiagnose,
     onReveal,
   }: Props) => {
     const [hasIcon, setHasIcon] = useState(true);
@@ -143,6 +148,8 @@ export const AddonRow = memo(
     const note = noteOf(entry, running, planned, missing);
     const cpu = running?.cpu;
     const isCostly = cpu !== undefined && Number(cpu.recent) >= 0.5;
+    // What needs a look in its code: leaked globals, the game's replaced, actions refused
+    const findings = diagnosis ? diagnosis.leaks + diagnosis.replaced + diagnosis.blocked : 0;
     const icon = textureUrl(entry.iconTexture || QUESTION_MARK);
     // (a child's dependency on its group's head goes without saying: the list shows it under it)
     const requires = isChild
@@ -207,6 +214,16 @@ export const AddonRow = memo(
               {note.text}
             </span>
           )}
+          {findings > 0 && !note && diagnosis && (
+            <button
+              type="button"
+              onClick={onDiagnose}
+              className="shrink-0 text-[11px] text-warning hover:underline"
+              title={`${diagnosis.leaks} leaked globals, ${diagnosis.replaced} of the game's replaced, ${diagnosis.blocked} actions blocked: diagnose`}
+            >
+              {findings} {findings === 1 ? "finding" : "findings"}
+            </button>
+          )}
           {isCostly && cpu && (
             <span
               className="shrink-0 font-mono text-[10.5px] text-warning"
@@ -245,6 +262,17 @@ export const AddonRow = memo(
               onReveal={onReveal}
             />
             <NameList label="Required by" names={neededBy} stateOf={() => "on"} onReveal={onReveal} />
+            {diagnosis && (
+              <div className="flex items-center gap-2">
+                <span className="w-[86px] shrink-0 text-muted">Diagnose</span>
+                <Button size="sm" variant="ghost" className="h-6 min-h-0 px-1.5 text-[11.5px]" onPress={onDiagnose}>
+                  <Pulse />
+                  {findings > 0
+                    ? `${findings} ${findings === 1 ? "finding" : "findings"}`
+                    : "profile, globals, stand-ins, blocked"}
+                </Button>
+              </div>
+            )}
             {entry.savedVariables.length > 0 && (
               <div className="flex items-center gap-2">
                 <span className="w-[86px] shrink-0 text-muted">Saved</span>

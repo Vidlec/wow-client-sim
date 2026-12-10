@@ -4,13 +4,19 @@ import type { CombatAction } from "../../shared/combat.ts";
 import type {
   AddonPlan,
   CatalogAddon,
+  DiagnosticsReport,
+  DiagnosticsSummary,
   ExecAnswer,
+  FoundFrame,
   FoundNpc,
   FoundQuest,
   GameAnswer,
   InspectedFrameInfo,
   QuestSources,
+  SavedChange,
   SavedFile,
+  SavedSnapshot,
+  SavedSource,
   ServerSettings,
   SimState,
   StateProblem,
@@ -94,6 +100,23 @@ export const api = {
   slash: (text: string): Promise<unknown> => postJson("/api/slash", { text }),
   fireEvent: (name: string, args: unknown[]): Promise<unknown> => postJson("/api/event", { name, args }),
   frameInfo: (id: number): Promise<InspectedFrameInfo> => postJson("/api/frameInfo", { id }),
+  findFrames: async (text: string): Promise<FoundFrame[]> =>
+    (await postJson<{ frames?: FoundFrame[] }>("/api/findFrames", { text })).frames ?? [],
+  diagnostics: (addon: string): Promise<DiagnosticsReport> => postJson("/api/diagnostics", { addon }),
+  diagnosticsSummary: async (): Promise<DiagnosticsSummary[]> =>
+    (await postJson<{ addons?: DiagnosticsSummary[] }>("/api/diagnostics", {})).addons ?? [],
+  resetProfile: (): Promise<unknown> => postJson("/api/resetProfile"),
+  savedWrite: (addon: string, text: string): Promise<SavedChange> => postJson("/api/savedWrite", { addon, text }),
+  savedSnapshots: async (addon: string): Promise<SavedSnapshot[]> =>
+    (await postJson<{ snapshots?: SavedSnapshot[] }>("/api/savedSnapshots", { addon })).snapshots ?? [],
+  savedSnapshot: (addon: string, label: string): Promise<{ snapshots?: SavedSnapshot[]; problem?: string }> =>
+    postJson("/api/savedSnapshot", { addon, label }),
+  savedRestore: (addon: string, id: string): Promise<SavedChange> => postJson("/api/savedRestore", { addon, id }),
+  savedSnapshotDelete: async (addon: string, id: string): Promise<SavedSnapshot[]> =>
+    (await postJson<{ snapshots?: SavedSnapshot[] }>("/api/savedSnapshotDelete", { addon, id })).snapshots ?? [],
+  savedSources: async (addon: string): Promise<SavedSource[]> =>
+    (await postJson<{ sources?: SavedSource[] }>("/api/savedSources", { addon })).sources ?? [],
+  savedImport: (addon: string, path: string): Promise<SavedChange> => postJson("/api/savedImport", { addon, path }),
   clearErrors: (): Promise<unknown> => postJson("/api/clearErrors"),
   reload: (): Promise<BootAnswer> => postJson("/api/reload"),
   settings: (changes: Partial<ServerSettings>): Promise<ServerSettings> => postJson("/api/settings", changes),

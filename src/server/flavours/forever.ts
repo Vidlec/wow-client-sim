@@ -32,6 +32,9 @@ export const forever: Flavour = {
     "UiMapArtTile",
     "UiMapArt",
     "UiMapArtStyleLayer",
+    // The maps' explored areas (C_MapExplorationInfo: a map drawn wholly explored)
+    "WorldMapOverlay",
+    "WorldMapOverlayTile",
     "Item",
     "ItemSparse",
     "QuestSort",

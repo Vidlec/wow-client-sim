@@ -83,8 +83,15 @@ export type GameState = {
   notice?: string;
 };
 
-/** A drawn scene, as the page draws it (lua/scene.lua's export) */
-export type Scene = { width: number; height: number; items: Record<string, unknown>[] };
+/** A drawn scene, as the page draws it (lua/scene.lua's export); one saved with saveScene's only has the box its
+ * windows stand in (crop: x, y, width, height from the top left) and is drawn with nothing behind it (transparent) */
+export type Scene = {
+  width: number;
+  height: number;
+  items: Record<string, unknown>[];
+  crop?: [number, number, number, number];
+  transparent?: boolean;
+};
 
 export type ShotOptions = {
   /** A frame (its name, Name.key or #id): the picture is cut to it */
@@ -97,6 +104,13 @@ export type ShotOptions = {
   scale?: number;
   /** Behind the interface, as the world would be: a texture path (none by default) */
   backdrop?: string;
+  /** Nothing behind the interface (a PNG with an alpha channel), rather than black; a scene saved with saveScene's
+   * only is so already */
+  transparent?: boolean;
+  /** "png" or "webp" (with its alpha too); by default out's extension's, else PNG */
+  format?: "png" | "webp";
+  /** WebP's quality, 0 to 1 (0.9 by default) */
+  quality?: number;
 };
 
 export type ShotResult = { path: string; width: number; height: number; seconds: number; notice?: string };

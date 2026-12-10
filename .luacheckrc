@@ -40,5 +40,10 @@ files["scenarios/fixtures/addons/**"] = {
     globals = { "SimFixtureDB", "fixtureHeard", "SlashCmdList", "SLASH_SIMFIXTURE1", "LibQuestieDB" },
 }
 -- A recording as the recorder addon saves it (its saved variable)
+-- (its mistakes are on purpose: scenarios/diagnostics.lua finds them)
+files["scenarios/fixtures/addons/SimDiagnose/**"] = {
+    read_globals = { "CreateFrame", "UIParent", "C_PetJournal" },
+    globals = { "SimDiagnoseDB", "SLASH_SIMDIAGNOSE1", "SimDiagnose", "counter", "SharedOptions", "GetLocale" },
+}
 files["scenarios/fixtures/sample-recording.lua"] = { globals = { "AddonSimRecording" } }
 files["tools/**"] = { globals = { "arg" } }

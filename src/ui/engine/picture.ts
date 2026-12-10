@@ -61,15 +61,84 @@ const drawWhenSettled = async (renderer: Renderer, draw: () => void): Promise<vo
   renderer.resetText(); // (the fonts are all in now: every string laid out in them)
   draw();
   await renderer.finished();
-  // (a frame for the canvas to be shown with what was drawn)
-  await new Promise((resolve) => requestAnimationFrame(resolve));
+  // (a frame for the canvas to be shown with what was drawn; headless Chrome on macOS has no display to time frames
+  // by and never gives one, and the picture is read from the canvas itself anyway: not waited on for long)
+  await Promise.race([new Promise((resolve) => requestAnimationFrame(resolve)), wait(200)]);
   document.title = "ready";
+};
+
+// The backdrop's brightness: the world dimmed behind the interface, as the game's loading screens are
+const BACKDROP_BRIGHTNESS = 0.8;
+
+const loadImage = (url: string): Promise<HTMLImageElement | null> =>
+  new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => resolve(null);
+    image.src = url;
+  });
+
+/** How the picture is encoded: PNG, or WebP at a quality from 0 to 1 (with its alpha either way) */
+type PictureEncoding = { format: "png" | "webp"; quality: number };
+
+/** The shot as a PNG or WebP (a data URL) put together from the canvas itself, not from what the browser shows: headless
+ * Chrome on macOS never shows a WebGPU canvas (its compositor loses it), so a screenshot there has none of the art.
+ * What is behind the interface: the backdrop, black, or nothing (transparent). */
+const composePicture = async (
+  canvas: HTMLCanvasElement,
+  draw: () => void,
+  box: { x: number; y: number; width: number; height: number; sceneWidth: number; sceneHeight: number },
+  background: { backdrop: string | null; isTransparent: boolean },
+  encoding: PictureEncoding = { format: "png", quality: 1 },
+): Promise<string> => {
+  const ratio = canvas.width / box.sceneWidth;
+  const output = document.createElement("canvas");
+  output.width = Math.round(box.width * ratio);
+  output.height = Math.round(box.height * ratio);
+  const context = output.getContext("2d");
+  if (!context) throw new Error("no 2D canvas to put the picture together on");
+  context.imageSmoothingQuality = "high";
+  const backdrop = background.backdrop ? await loadImage(`/art?p=${encodeURIComponent(background.backdrop)}`) : null;
+  if (backdrop) {
+    // (as the page's own: over the whole screen, covering it, centred)
+    const cover = Math.max(box.sceneWidth / backdrop.width, box.sceneHeight / backdrop.height);
+    const width = backdrop.width * cover;
+    const height = backdrop.height * cover;
+    context.filter = `brightness(${BACKDROP_BRIGHTNESS})`;
+    context.drawImage(
+      backdrop,
+      ((box.sceneWidth - width) / 2 - box.x) * ratio,
+      ((box.sceneHeight - height) / 2 - box.y) * ratio,
+      width * ratio,
+      height * ratio,
+    );
+    context.filter = "none";
+  } else if (!background.isTransparent) {
+    context.fillStyle = "#000";
+    context.fillRect(0, 0, output.width, output.height);
+  }
+  // (drawn again and read at once: a WebGPU canvas keeps what was drawn only until the browser next shows it)
+  draw();
+  context.drawImage(
+    canvas,
+    box.x * ratio,
+    box.y * ratio,
+    output.width,
+    output.height,
+    0,
+    0,
+    output.width,
+    output.height,
+  );
+  return output.toDataURL(`image/${encoding.format}`, encoding.quality);
 };
 
 const showShot = async (root: HTMLElement, path: string, parameters: URLSearchParams): Promise<void> => {
   const scene = await readScene(path);
-  document.body.style.cssText = "margin:0;background:#000;overflow:hidden";
-  root.style.cssText = "background:#000";
+  const isTransparent = parameters.get("transparent") === "1";
+  const background = isTransparent ? "transparent" : "#000";
+  document.body.style.cssText = `margin:0;background:${background};overflow:hidden`;
+  root.style.cssText = `background:${background}`;
   if (!scene) {
     document.title = "missing";
     return;
@@ -80,14 +149,14 @@ const showShot = async (root: HTMLElement, path: string, parameters: URLSearchPa
     .split(",")
     .map(Number);
   const frame = document.createElement("div");
-  frame.style.cssText = `position:relative;width:${cropWidth}px;height:${cropHeight}px;overflow:hidden;background:#000`;
+  frame.style.cssText = `position:relative;width:${cropWidth}px;height:${cropHeight}px;overflow:hidden;background:${background}`;
   const place = `position:absolute;left:${-cropX}px;top:${-cropY}px`;
   const backdrop = parameters.get("backdrop");
   if (backdrop) {
     const picture = document.createElement("div");
     picture.style.cssText =
       `${place};width:${scene.width}px;height:${scene.height}px;` +
-      `background:url("/art?p=${encodeURIComponent(backdrop)}") center/cover no-repeat;filter:brightness(0.8)`;
+      `background:url("/art?p=${encodeURIComponent(backdrop)}") center/cover no-repeat;filter:brightness(${BACKDROP_BRIGHTNESS})`;
     frame.appendChild(picture);
   }
   root.appendChild(frame);
@@ -97,9 +166,21 @@ const showShot = async (root: HTMLElement, path: string, parameters: URLSearchPa
     document.title = "no gpu";
     return;
   }
-  const { renderer } = made;
+  const { renderer, canvas } = made;
   renderer.resize(scene.width, scene.height, window.devicePixelRatio || 1);
   draw = () => renderer.draw(scene.items);
+  // (src/sdk/chrome.ts takes the picture with this, once the title says "ready")
+  const box = {
+    x: cropX,
+    y: cropY,
+    width: cropWidth,
+    height: cropHeight,
+    sceneWidth: scene.width,
+    sceneHeight: scene.height,
+  };
+  (window as unknown as { addonsimPicture: (encoding?: PictureEncoding) => Promise<string> }).addonsimPicture = (
+    encoding,
+  ) => composePicture(canvas, draw, box, { backdrop, isTransparent }, encoding);
   await drawWhenSettled(renderer, draw);
 };
 

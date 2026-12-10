@@ -427,23 +427,32 @@ local function loadSaved(addon)
     end
 end
 
+---An addon's saved variables as they are now, as the file holds them ("Name = {...}" lines); nil when it has none
+function addons.serializeSaved(addon)
+    local names = {}
+    for _, name in ipairs(addon.savedVariables) do
+        names[#names + 1] = name
+    end
+    for _, name in ipairs(addon.savedPerCharacter) do
+        names[#names + 1] = name
+    end
+    if #names == 0 then
+        return nil
+    end
+    local parts = {}
+    for _, name in ipairs(names) do
+        parts[#parts + 1] = name .. " = " .. serialize(rawget(G, name), 0, {}) .. "\n"
+    end
+    return table.concat(parts)
+end
+
 function addons.saveAll()
     for _, addon in ipairs(addons.order) do
-        local names = {}
-        for _, name in ipairs(addon.savedVariables) do
-            names[#names + 1] = name
-        end
-        for _, name in ipairs(addon.savedPerCharacter) do
-            names[#names + 1] = name
-        end
-        if #names > 0 then
-            local parts = {}
-            for _, name in ipairs(names) do
-                parts[#parts + 1] = name .. " = " .. serialize(rawget(G, name), 0, {}) .. "\n"
-            end
+        local text = addons.serializeSaved(addon)
+        if text then
             local file = io.open(addons.savedPath(addon), "wb")
             if file then
-                file:write(table.concat(parts))
+                file:write(text)
                 file:close()
             end
         end
@@ -588,6 +597,8 @@ function addons.load(name, isDependency, isGameAddon)
         end
     end
     local startedAt = os.clock()
+    local diagnostics = require("diagnostics")
+    diagnostics.startAddonFiles(addon)
     for _, file in ipairs(addon.files) do
         local path = findPath(addon.folder, file)
         if addon.isBootstrapped and (addon.metadata.bootstrapFiles or {})[file] then
@@ -600,6 +611,7 @@ function addons.load(name, isDependency, isGameAddon)
             loadXml(addon, path, (file:gsub("/", "\\")):match("^(.*)\\[^\\]+$") or "") -- either slash: "[Family]/ChannelButton.xml"
         end
     end
+    diagnostics.finishAddonFiles(addon)
     -- An addon's Bindings.xml is read with it, as the client reads it: its key commands
     local bindingsPath = findPath(addon.folder, "Bindings.xml")
     if bindingsPath then

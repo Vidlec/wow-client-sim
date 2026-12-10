@@ -5,7 +5,7 @@
 // it; not worth its upkeep for pictures an agent takes now and then).
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import type { Project } from "../project/config.ts";
 import { listAddonSourcesCached } from "../server/addonSources.ts";
 import { Assets } from "../server/assets/index.ts";
@@ -17,6 +17,8 @@ import page from "./shotPage/index.html";
 import type { Scene, ShotOptions, ShotResult } from "./types.ts";
 
 const CHROME_TIMEOUT_MS = 60_000;
+// WebP's quality, 0 to 1: the game's text stays crisp and its art clean at a tenth of a PNG's bytes
+const DEFAULT_WEBP_QUALITY = 0.9;
 
 const notFound = (): Response => new Response("not found", { status: 404 });
 /** Bytes as a body (never in a SharedArrayBuffer here: the body types want a plain ArrayBuffer behind them) */
@@ -104,7 +106,8 @@ export class Shooter {
     return JSON.parse(readFileSync(path, "utf8")) as Scene;
   }
 
-  /** The scene drawn into a PNG, the whole screen or the part crop says (x, y, width, height from the top left) */
+  /** The scene drawn into a PNG or WebP (options.format, else out's extension), the whole screen or the part crop says
+   * (x, y, width, height from the top left) */
   async draw(
     scene: Scene,
     options: ShotOptions & { crop?: [number, number, number, number] | null },
@@ -119,8 +122,10 @@ export class Shooter {
     const [x, y, width, height] = options.crop ?? [0, 0, scene.width, scene.height];
     const query = new URLSearchParams({ shot: id, crop: `${x},${y},${width},${height}` });
     if (options.backdrop) query.set("backdrop", options.backdrop);
+    if (options.transparent || scene.transparent) query.set("transparent", "1");
     const scale = options.scale ?? 1;
     const out = options.out ? (isAbsolute(options.out) ? options.out : resolve(options.out)) : null;
+    const format = options.format ?? (out && extname(out).toLowerCase() === ".webp" ? "webp" : "png");
     // (named apart from every other process's: two shooters, each counting from 1, met on one name in one millisecond,
     // and the second cleared the first's picture before drawing its own)
     const target =
@@ -128,7 +133,7 @@ export class Shooter {
       join(
         tmpdir(),
         "addonsim-shots",
-        `shot-${Date.now()}-${process.pid}-${this.#nextId}-${crypto.randomUUID().slice(0, 8)}.png`,
+        `shot-${Date.now()}-${process.pid}-${this.#nextId}-${crypto.randomUUID().slice(0, 8)}.${format}`,
       );
     mkdirSync(dirname(target), { recursive: true });
     rmSync(target, { force: true });
@@ -141,6 +146,8 @@ export class Shooter {
         height,
         scale,
         target,
+        format,
+        quality: options.quality ?? DEFAULT_WEBP_QUALITY,
         timeoutMs: CHROME_TIMEOUT_MS,
       });
     } finally {

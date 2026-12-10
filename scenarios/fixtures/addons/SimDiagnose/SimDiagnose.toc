@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: SimDiagnose
+## Notes: Makes on purpose the mistakes the simulator's diagnostics find (scenarios/diagnostics.lua): globals leaked, a game function replaced, a stand-in reached, a protected frame touched in combat, frames that do not show, a busy OnUpdate.
+## Version: 1.0
+## SavedVariables: SimDiagnoseDB
+
+SimDiagnose.lua

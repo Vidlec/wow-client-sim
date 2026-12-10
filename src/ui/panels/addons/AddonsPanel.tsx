@@ -24,9 +24,10 @@ import { api } from "../../sim/api.ts";
 import { useSimState } from "../../sim/hooks.ts";
 import { usePersistentState } from "../../sim/settings.ts";
 import { refreshState } from "../../sim/store.ts";
-import type { CatalogAddon, LoadedAddon } from "../../sim/types.ts";
+import type { CatalogAddon, DiagnosticsSummary, LoadedAddon } from "../../sim/types.ts";
 import { AddonFolders } from "./AddonFolders.tsx";
 import { AddonRow, type DependencyState, type Planned } from "./AddonRow.tsx";
+import { DiagnoseDrawer } from "./DiagnoseDrawer.tsx";
 import { GameAddons } from "./GameAddons.tsx";
 import { SavedDrawer } from "./SavedDrawer.tsx";
 
@@ -88,6 +89,9 @@ const buildTree = (catalog: readonly CatalogAddon[], shown: readonly CatalogAddo
   );
 };
 
+/** How often the addons' findings are read again (a leak noticed while playing shows on its row) */
+const DIAGNOSES_REFRESH_MS = 4000;
+
 export const AddonsPanel = () => {
   const [catalog, setCatalog] = useState<CatalogAddon[] | null>(null);
   const [filter, setFilter] = useState("");
@@ -96,6 +100,9 @@ export const AddonsPanel = () => {
   const [pending, setPending] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [isApplying, setApplying] = useState(false);
   const [savedOf, setSavedOf] = useState<string | null>(null);
+  const [diagnosedOf, setDiagnosedOf] = useState<string | null>(null);
+  // What the diagnostics found in each of the player's addons (lua/diagnostics.lua): read again every few seconds
+  const [diagnoses, setDiagnoses] = useState<ReadonlyMap<string, DiagnosticsSummary>>(new Map());
   // What is folded and open, remembered: categories folded, groups shown, addons opened (lower-case keys)
   const [foldedCategories, setFoldedCategories] = usePersistentState<string[]>(
     "addons.foldedCategories",
@@ -122,6 +129,25 @@ export const AddonsPanel = () => {
   useEffect(() => {
     void loadCatalog();
   }, [loadCatalog, generation]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: generation only says when to read again
+  useEffect(() => {
+    let isLive = true;
+    const read = async (): Promise<void> => {
+      try {
+        const rows = await api.diagnosticsSummary();
+        if (isLive) setDiagnoses(new Map(rows.map((row) => [lower(row.addon), row])));
+      } catch {
+        // (the game restarting: the next read finds it)
+      }
+    };
+    void read();
+    const timer = window.setInterval(() => void read(), DIAGNOSES_REFRESH_MS);
+    return () => {
+      isLive = false;
+      window.clearInterval(timer);
+    };
+  }, [generation]);
 
   // What the waiting switches come to, worked out as the server will
   const plan = useMemo(() => {
@@ -323,6 +349,8 @@ export const AddonsPanel = () => {
         }
         onToggle={(isOn) => toggle(entry, isOn)}
         onSaved={() => setSavedOf(entry.name)}
+        diagnosis={diagnoses.get(key)}
+        onDiagnose={() => setDiagnosedOf(entry.name)}
         onReveal={reveal}
       />
     );
@@ -491,6 +519,10 @@ export const AddonsPanel = () => {
         addon={catalog?.find((entry) => entry.name === savedOf) ?? null}
         onClose={() => setSavedOf(null)}
         onReset={() => void loadCatalog()}
+      />
+      <DiagnoseDrawer
+        addon={catalog?.find((entry) => entry.name === diagnosedOf) ?? null}
+        onClose={() => setDiagnosedOf(null)}
       />
     </>
   );
