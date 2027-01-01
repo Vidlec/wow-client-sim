@@ -37,6 +37,22 @@ check(second ~= nil and second ~= first, "a changed file has another key")
 check(bootcache.fileKey(path .. ".missing") == nil, "a missing file has none")
 os.remove(path)
 
+-- A run's files have names no other run's have, though both start in the same second: runs side by side wrote one
+-- entry together
+local function getNameElsewhere()
+    local process = io.popen(
+        "luajit -e \"package.path = 'lua/?.lua;' .. package.path io.write(require('bootcache').getUniqueName())\""
+    )
+    local name = process and process:read("*a") or ""
+    if process then
+        process:close()
+    end
+    return name:match("^%d+%-(.+)$") -- (without the second it was made in)
+end
+local one, other = getNameElsewhere(), getNameElsewhere()
+check(one ~= nil and other ~= nil and one ~= other, "another run's files have other names")
+check(bootcache.getUniqueName() ~= bootcache.getUniqueName(), "each name of a run is another")
+
 -- Values kept as Lua that rebuilds them
 local value = { 1, 2, { name = "x", [10] = true }, ratio = 0.1, huge = 1 / 0 }
 local rebuilt = loadstring(bootcache.serialize(value))()

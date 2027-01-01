@@ -394,6 +394,16 @@ function api.install(config)
         end
     end
 
+    -- The frames that registered an event by name. An addon that runs its files late asks for those registered for
+    -- ADDON_LOADED, to hand them the one they missed (ForeverCore's loader: with none listed, Shortest Path Forever
+    -- never got its saved settings)
+    G.GetFramesRegisteredForEvent = function(event)
+        if type(event) ~= "string" then
+            return
+        end
+        return unpack(sim.getEventFrames(event))
+    end
+
     -- Encoding, as C_EncodingUtil does it (lua/encoding.lua): base64, hex, CBOR, deflate, zlib and gzip (an addon may
     -- read a database baked into its files so, QuestieDB among them)
     local encoding = require("encoding")

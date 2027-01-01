@@ -702,6 +702,20 @@ function sim.unregisterAllEvents(frame)
     sim.unitEventFilters[frame] = nil
 end
 
+local function isCreatedBefore(first, second)
+    return sim.getId(first) < sim.getId(second)
+end
+
+---@return table[] frames The frames that registered the event by name, in the order they were created
+function sim.getEventFrames(event)
+    local frames = {}
+    for frame in pairs(sim.eventFrames[event] or {}) do
+        frames[#frames + 1] = frame
+    end
+    table.sort(frames, isCreatedBefore)
+    return frames
+end
+
 sim.eventHistory = {}
 
 ---Fires an event to every frame registered for it, in the order they were created, as the game does.
@@ -710,18 +724,13 @@ function sim.fireEvent(event, ...)
     if #sim.eventHistory > 200 then
         table.remove(sim.eventHistory, 1)
     end
-    local frames = {}
-    for frame in pairs(sim.eventFrames[event] or {}) do
-        frames[#frames + 1] = frame
-    end
+    local frames = sim.getEventFrames(event)
     for frame in pairs(sim.allEventFrames) do
         if not (sim.eventFrames[event] or {})[frame] then
             frames[#frames + 1] = frame
         end
     end
-    table.sort(frames, function(first, second)
-        return sim.getId(first) < sim.getId(second)
-    end)
+    table.sort(frames, isCreatedBefore)
     local unit = ...
     local filters = sim.unitEventFilters
     for _, frame in ipairs(frames) do

@@ -13,7 +13,33 @@ local bit = require("bit")
 local byte, format, concat, dump = string.byte, string.format, table.concat, string.dump
 local tobit, tohex = bit.tobit, bit.tohex
 
-local VERSION = "1" -- (raise when what is kept changes shape)
+-- (raise when what is kept changes shape, or what was kept before cannot be trusted. 2: entries two runs had written
+-- over each other)
+local VERSION = "2"
+
+-- A name no other run uses for its files: runs side by side start in the same second, and LuaJIT's math.random gives
+-- every process the same numbers, so names made of the two were shared. Two runs then wrote one file together (an
+-- entry half of each: 25 of an addon's 547 phrases gone), and removed each other's probes.
+local processName
+do
+    local isFound, id = pcall(function()
+        local ffi = require("ffi")
+        if ffi.os == "Windows" then
+            ffi.cdef("unsigned long GetCurrentProcessId(void);")
+            return tonumber(ffi.C.GetCurrentProcessId())
+        end
+        ffi.cdef("int getpid(void);")
+        return ffi.C.getpid()
+    end)
+    -- (without the FFI: where this run's tables lie in memory, and its clock)
+    processName = isFound and format("%d", id)
+        or (tostring({}):match("0x(%x+)") or "0") .. format("%d", os.clock() * 1e6)
+end
+local uniqueCount = 0
+function bootcache.getUniqueName()
+    uniqueCount = uniqueCount + 1
+    return format("%d-%s-%d", os.time(), processName, uniqueCount)
+end
 
 function bootcache.setFolder(folder)
     if os.getenv("ADDONSIM_BOOT_CACHE") == "0" then
@@ -146,7 +172,7 @@ function bootcache.checkFileData(folder)
     if not isStatBased then
         return true
     end -- (Windows: its own API, nothing to find out)
-    local probe = folder .. "/.stat-probe-" .. tostring(os.time()) .. tostring(math.random(1e9)) -- (runs side by side)
+    local probe = folder .. "/.stat-probe-" .. bootcache.getUniqueName() -- (runs side by side)
     local function sizeAfterWriting(content)
         local file = io.open(probe, "wb")
         if not file then
@@ -197,7 +223,7 @@ end
 
 -- Written beside, then renamed into place: runs side by side (bun run play) never read a half-written entry
 local function writeBytes(path, content)
-    local temporary = path .. "." .. tostring(os.time()) .. tostring(math.random(1e9)) .. ".tmp"
+    local temporary = path .. "." .. bootcache.getUniqueName() .. ".tmp"
     local file = io.open(temporary, "wb")
     if not file then
         return
